@@ -26,6 +26,7 @@ from app.models import (
     now_utc,
 )
 from app.security import require_project_access
+from app.services.domain.quality import document_status, position_documents
 from app.services.procurement import (
     manual_pdf_rows,
     parse_procurement_table,
@@ -595,6 +596,7 @@ def read_project_positions(db: Session, actor: Actor, project_id: str) -> list[d
         .where(ProjectMaterialPosition.project_id == project_id)
         .order_by(ProcurementDocument.created_at, ProcurementItem.source_row_key)
     ).all()
+    documents = position_documents(db, [position.id for position, _, _ in rows])
     return [
         {
             "id": position.id,
@@ -615,8 +617,9 @@ def read_project_positions(db: Session, actor: Actor, project_id: str) -> list[d
                 "raw_unit": item.raw_unit,
                 "errors": json.loads(item.errors_json),
             },
-            "document_status": "rules_not_configured",
-            "document_status_label": "Правила комплектности ещё не заданы",
+            "documents": documents.get(position.id, []),
+            "document_status": document_status(documents.get(position.id, []))[0],
+            "document_status_label": document_status(documents.get(position.id, []))[1],
         }
         for position, item, document in rows
     ]

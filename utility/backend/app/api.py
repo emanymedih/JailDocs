@@ -44,11 +44,13 @@ from app.models import (
     Job,
     Material,
     OutboxEvent,
+    PositionExport,
     ProcurementDocument,
     Project,
     ProjectAccess,
     ProjectDiscipline,
     ProjectMaterialPosition,
+    QualityDocument,
     Staging,
     Unit,
     UploadBatch,
@@ -70,6 +72,12 @@ from app.services.domain.procurement import (
     read_document,
     read_project_positions,
     set_position_kind,
+)
+from app.services.domain.quality import (
+    attach_document,
+    build_position_export,
+    position_documents,
+    review_position_document,
 )
 from app.storage import MAX_FILE_BYTES, backup, backup_path, file_sha256, save_blob, validate_upload
 
@@ -1124,6 +1132,29 @@ def open_uploaded_source(
     return _verified_upload_file(db, event)
 
 
+@app.get("/api/v1/uploads")
+def list_project_uploads(
+    project_id: UUID,
+    actor: Actor = Depends(authenticate),
+    db: Session = Depends(get_db),
+) -> list[dict[str, str]]:
+    require_project_access(db, actor, str(project_id))
+    events = db.scalars(
+        select(UploadEvent)
+        .where(UploadEvent.project_id == str(project_id))
+        .order_by(UploadEvent.created_at.desc())
+        .limit(100)
+    ).all()
+    return [
+        {
+            "id": event.id,
+            "display_name": event.display_name,
+            "created_at": event.created_at.isoformat(),
+        }
+        for event in events
+    ]
+
+
 @app.get("/api/v1/project-material-positions")
 def list_project_material_positions(
     project_id: UUID,
@@ -1157,6 +1188,125 @@ def classify_project_material_position(
     db: Session = Depends(get_db),
 ) -> dict[str, object]:
     return set_position_kind(db, actor, str(position_id), body.kind, body.expected_version)
+
+
+@app.post("/api/v1/project-material-positions/{position_id}/documents", status_code=201)
+def attach_position_document(
+    position_id: UUID,
+    body: s.AttachPositionDocument,
+    actor: Actor = Depends(authenticate),
+    db: Session = Depends(get_db),
+) -> dict[str, object]:
+    link = attach_document(db, actor, str(position_id), str(body.upload_id))
+    return next(
+        row
+        for row in position_documents(db, [link.position_id])[link.position_id]
+        if row["link_id"] == link.id
+    )
+
+
+@app.post("/api/v1/position-quality-links/{link_id}/review")
+def review_quality_link(
+    link_id: UUID,
+    body: s.ReviewPositionDocument,
+    actor: Actor = Depends(authenticate),
+    db: Session = Depends(get_db),
+) -> dict[str, object]:
+    link = review_position_document(
+        db,
+        actor,
+        str(link_id),
+        body.expected_version,
+        body.official_title,
+        body.internal_category,
+        body.evidence_basis,
+    )
+    return next(
+        row
+        for row in position_documents(db, [link.position_id])[link.position_id]
+        if row["link_id"] == link.id
+    )
+
+
+@app.get("/api/v1/quality-documents/{document_id}/file")
+def open_quality_source(
+    document_id: UUID,
+    actor: Actor = Depends(authenticate),
+    db: Session = Depends(get_db),
+) -> FileResponse:
+    document = db.get(QualityDocument, str(document_id))
+    if document is None:
+        raise not_found("Quality document")
+    require_project_access(db, actor, document.project_id)
+    component = db.get(ImportComponent, document.component_id)
+    event = db.get(UploadEvent, component.upload_event_id) if component is not None else None
+    if event is None or event.blob_id != document.blob_id:
+        raise AppError(500, "BROKEN_SOURCE", "Quality source metadata is incomplete")
+    return _verified_upload_file(db, event)
+
+
+@app.post("/api/v1/project-material-positions/{position_id}/documents/export", status_code=202)
+def export_position_documents(
+    position_id: UUID,
+    body: s.ExportPositionDocuments,
+    request: Request,
+    actor: Actor = Depends(authenticate),
+    db: Session = Depends(get_db),
+) -> dict[str, object]:
+    position = db.get(ProjectMaterialPosition, str(position_id))
+    if position is None:
+        raise not_found("Project material position")
+    require_project_access(db, actor, position.project_id)
+    digest = hashlib.sha256(f"{position_id}:{body_digest(body)}".encode()).hexdigest()
+    replay = replay_idempotent(db, actor, "position_export", request, digest)
+    if replay is not None:
+        export = db.get(PositionExport, replay)
+        if export is None or export.position_id != str(position_id):
+            raise conflict("Stored export result is unavailable", "IDEMPOTENCY_CONFLICT")
+    else:
+        export = build_position_export(db, actor, str(position_id), body.include_candidates)
+        remember_idempotent(db, actor, "position_export", request, digest, export.id)
+        db.commit()
+    return {"id": export.id, "status": "ready", "position_id": export.position_id}
+
+
+@app.get("/api/v1/exports/{export_id}")
+def get_position_export(
+    export_id: UUID,
+    actor: Actor = Depends(authenticate),
+    db: Session = Depends(get_db),
+) -> dict[str, object]:
+    export = db.get(PositionExport, str(export_id))
+    if export is None:
+        raise not_found("Export")
+    require_project_access(db, actor, export.project_id)
+    return {
+        "id": export.id,
+        "status": "ready",
+        "position_id": export.position_id,
+        "manifest": json.loads(export.manifest_json),
+    }
+
+
+@app.get("/api/v1/exports/{export_id}/file")
+def download_position_export(
+    export_id: UUID,
+    actor: Actor = Depends(authenticate),
+    db: Session = Depends(get_db),
+) -> FileResponse:
+    export = db.get(PositionExport, str(export_id))
+    if export is None:
+        raise not_found("Export")
+    require_project_access(db, actor, export.project_id)
+    blob = db.get(Blob, export.output_blob_id)
+    if blob is None:
+        raise AppError(500, "BROKEN_BLOB", "Export bytes are missing")
+    path = data_dir() / "blobs" / blob.sha256[:2] / blob.sha256 / "content"
+    if not path.is_file() or file_sha256(path) != blob.sha256:
+        raise AppError(500, "BROKEN_BLOB", "Export failed hash verification")
+    return FileResponse(
+        path, media_type="application/zip", filename=f"position-{export.position_id}.zip"
+    )
 
 
 @app.post("/api/v1/staging/{staging_id}/commit")

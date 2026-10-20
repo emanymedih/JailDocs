@@ -119,7 +119,7 @@ def test_a02_parse_keeps_ten_rows_and_review_commit_is_atomic_and_idempotent():
         )
         assert registry.status_code == 200, registry.text
         assert {row["id"] for row in registry.json()} == positions_before
-        assert all(row["document_status"] == "rules_not_configured" for row in registry.json())
+        assert all(row["document_status"] == "no_files" for row in registry.json())
         assert all(row["material_id"] is None for row in registry.json())
         assert len(parsed["items"][0]["provenance"]) == 6
         parsed_again = client.post(
@@ -162,7 +162,17 @@ def test_a02_parse_keeps_ten_rows_and_review_commit_is_atomic_and_idempotent():
         assert first_position["material_id"] == final["items"][0]["material_id"]
         assert first_position["id"] in positions_before
         with SessionLocal() as db:
-            assert db.scalar(select(func.count()).select_from(ReviewEvent)) == 1
+            assert (
+                db.scalar(
+                    select(func.count())
+                    .select_from(ReviewEvent)
+                    .where(
+                        ReviewEvent.project_id == project["id"],
+                        ReviewEvent.action == "procurement_review_commit",
+                    )
+                )
+                == 1
+            )
             assert (
                 db.scalar(
                     select(func.count())

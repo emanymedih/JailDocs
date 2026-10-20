@@ -10,7 +10,7 @@ routes выполняют реальные операции; предметны�
 | 0 | Контрактный каркас и MCP stdio |
 | 1 | GET health/session/projects/zones/crews/materials/units/batches/jobs; POST projects/zones/crews/materials/units/batches/uploads/ingest/auto/backups |
 | 2 | POST `/procurement-documents/parse` и `/manual-rows`; GET `/procurement-documents/{id}` и `/{id}/file`; GET/PATCH `/project-material-positions`; staging commit с accepted observations и decisions |
-| 3 | quality-documents/position-quality-links/batch-quality-links, supply-lots, design-documents/revisions/set-current, документы и экспорт позиции |
+| 3 | Первый срез: quality-documents/position-quality-links, файлы и экспорт позиции. Следом: batch-quality-links, supply-lots, RuleSet, design-documents/revisions/set-current |
 | 4 | POST search; lexical и optional vector generation |
 | 5 | actual-work CRUD/confirm; обратные сведения материала |
 | 6 | working-documents, contexts, current/file, revisions/file, upload-ticket, rollback, templates |
@@ -58,8 +58,18 @@ POST `/staging/{id}/commit` требует `expected_staging_version`, прин�
 Скан без текстового слоя даёт `OCR_REQUIRED`. Через POST
 `/procurement-documents/manual-rows` владелец вводит строки с номером страницы,
 а приложение сохраняет actor/manual observations; несуществующую страницу
-отклоняет. Автоматический OCR, документы качества и индикатор достаточности
-относятся к следующим этапам.
+отклоняет. Автоматический OCR и индикатор достаточности по правилам реального
+проекта относятся к следующим срезам.
+
+Первый срез B03 добавил `POST /project-material-positions/{id}/documents`
+для привязки upload как candidate, `POST /position-quality-links/{id}/review`
+с буквальным заголовком, категорией, evidence и expected_version. Реестр
+отдаёт документы по позиции; `GET /quality-documents/{id}/file` открывает
+оригинал с project ACL. `POST /project-material-positions/{id}/documents/export`
+принимает include_candidates и Idempotency-Key; `GET /exports/{id}` и `/file`
+отдают manifest и ZIP. Исходный УПД в ZIP позиции не включается. Индикатор
+показывает отсутствие файлов, candidate либо отсутствие проектных правил;
+статус достаточности ожидает D07/RuleSet.
 
 API привязан к loopback, проверяет Host, локальный bearer token,
 Origin и ProjectAccess. Первый token создаётся в app_data/config/session.token;

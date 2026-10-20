@@ -419,6 +419,68 @@ class ProjectMaterialPosition(Base):
     )
 
 
+class QualityDocument(Base):
+    __tablename__ = "quality_documents"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    project_id: Mapped[str] = mapped_column(
+        ForeignKey("projects.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    component_id: Mapped[str] = mapped_column(
+        ForeignKey("import_components.id", ondelete="RESTRICT"), nullable=False, unique=True
+    )
+    blob_id: Mapped[str] = mapped_column(ForeignKey("blobs.id", ondelete="RESTRICT"))
+    official_title: Mapped[str | None] = mapped_column(Text)
+    internal_category: Mapped[str] = mapped_column(String(32), nullable=False, default="other")
+    review_status: Mapped[str] = mapped_column(
+        String(24), nullable=False, default="needs_review"
+    )
+    title_review_event_id: Mapped[str | None] = mapped_column(
+        ForeignKey("review_events.id", ondelete="RESTRICT")
+    )
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=now_utc)
+
+
+class PositionQualityLink(Base):
+    __tablename__ = "position_quality_links"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    project_id: Mapped[str] = mapped_column(
+        ForeignKey("projects.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    position_id: Mapped[str] = mapped_column(
+        ForeignKey("project_material_positions.id", ondelete="RESTRICT"), nullable=False
+    )
+    quality_document_id: Mapped[str] = mapped_column(
+        ForeignKey("quality_documents.id", ondelete="RESTRICT"), nullable=False
+    )
+    relation_scope: Mapped[str] = mapped_column(String(24), nullable=False, default="series")
+    status: Mapped[str] = mapped_column(String(24), nullable=False, default="candidate")
+    evidence_basis: Mapped[str | None] = mapped_column(Text)
+    review_event_id: Mapped[str | None] = mapped_column(
+        ForeignKey("review_events.id", ondelete="RESTRICT")
+    )
+    row_version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    __table_args__ = (
+        UniqueConstraint("position_id", "quality_document_id", "relation_scope"),
+        Index("ix_position_quality_links_position_status", "position_id", "status"),
+    )
+
+
+class PositionExport(Base):
+    __tablename__ = "position_exports"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    project_id: Mapped[str] = mapped_column(
+        ForeignKey("projects.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    position_id: Mapped[str] = mapped_column(
+        ForeignKey("project_material_positions.id", ondelete="RESTRICT"), nullable=False
+    )
+    output_blob_id: Mapped[str] = mapped_column(
+        ForeignKey("blobs.id", ondelete="RESTRICT"), nullable=False
+    )
+    manifest_json: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=now_utc)
+
+
 class MaterialMatchCandidate(Base):
     __tablename__ = "material_match_candidates"
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)

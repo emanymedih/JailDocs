@@ -234,6 +234,31 @@ class SetPositionKind(Contract):
     expected_version: Version
 
 
+class AttachPositionDocument(Contract):
+    upload_id: UUID
+
+
+class ReviewPositionDocument(Contract):
+    expected_version: Version
+    official_title: Text
+    internal_category: Literal[
+        "certificate",
+        "declaration",
+        "passport",
+        "quality_passport",
+        "information_letter",
+        "refusal_letter",
+        "sgr",
+        "technical_description",
+        "other",
+    ]
+    evidence_basis: Text
+
+
+class ExportPositionDocuments(Contract):
+    include_candidates: bool = False
+
+
 class ErrorDetail(Contract):
     code: Text
     message: Text

@@ -52,6 +52,7 @@
 - A-17: 10/14 строк, позиции до review, повтор те же ID, incomplete row,
   review Material сохраняет ID. Проверены PDF/страницы, ручной ввод,
   межпроектный доступ, триггер проектной принадлежности и migration backfill.
+- GitHub Actions run `39409779472`: Ubuntu и Windows success.
 
 ## tests_failed / skipped / known_limits
 

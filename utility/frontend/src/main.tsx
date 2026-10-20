@@ -11,7 +11,10 @@ type UploadItem = { id: string; client_item_key: string; display_name: string; s
 type Batch = { id: string; counts: Record<string, number>; reused_count?: number; items: UploadItem[] };
 type ProcurementItem = { id: string; registry_position_id: string; source_row_key: string; raw_name: string; raw_article: string | null; raw_manufacturer: string | null; raw_quantity: string | null; raw_unit: string | null; match_status: string; review_status: string; proposal_available: boolean; errors: string[]; provenance: Record<string, string | { observation_id: string }>; candidates: { material_id: string; material_name: string; manufacturer: string | null; article: string | null; score: number; factors: Record<string, number>; blocking_conflicts: string[] }[] };
 type ProcurementDoc = { id: string; staging_id: string; staging_version: number; staging_state: string; items: ProcurementItem[] };
-type RegistryPosition = { id: string; kind: 'material' | 'equipment' | 'unknown'; display_name: string; review_status: string; row_version: number; material_id: string | null; document_status_label: string; source: { procurement_document_id: string; source_row_key: string; raw_quantity: string | null; raw_unit: string | null; errors: string[] } };
+type QualityLink = { link_id: string; quality_document_id: string; official_title: string | null; internal_category: string; status: string; review_status: string; evidence_basis: string | null; row_version: number };
+type RegistryPosition = { id: string; kind: 'material' | 'equipment' | 'unknown'; display_name: string; review_status: string; row_version: number; material_id: string | null; document_status_label: string; documents: QualityLink[]; source: { procurement_document_id: string; source_row_key: string; raw_quantity: string | null; raw_unit: string | null; errors: string[] } };
+type UploadSource = { id: string; display_name: string; created_at: string };
+type QualityDraft = { title: string; category: string; evidence: string };
 type ManualRow = { page: number; name: string; article: string; manufacturer: string; quantity: string; unit: string };
 const newManualRow = (): ManualRow => ({ page: 1, name: '', article: '', manufacturer: '', quantity: '', unit: '' });
 const ACTIVE_STATES = new Set(['pending', 'uploading', 'uploaded', 'processing', 'running', 'queued']);
@@ -29,6 +32,8 @@ function App() {
   const [acceptFields, setAcceptFields] = useState(false);
   const [manualUploadId, setManualUploadId] = useState<string | null>(null);
   const [manualRows, setManualRows] = useState<ManualRow[]>([newManualRow()]);
+  const [chosenQuality, setChosenQuality] = useState<Record<string, string>>({});
+  const [qualityDrafts, setQualityDrafts] = useState<Record<string, QualityDraft>>({});
   // client_item_key -> File, so a failed item is retried with its own file regardless of list order
   const fileByKey = useRef(new Map<string, File>());
   const headers = useMemo(() => ({ Authorization: `Bearer ${token}` }), [token]);
@@ -57,6 +62,11 @@ function App() {
     const response = await fetch(`/api/v1/project-material-positions?project_id=${projectId}`, { headers });
     if (!response.ok) throw new Error('Не удалось открыть реестр проекта');
     return response.json() as Promise<RegistryPosition[]>;
+  }});
+  const uploadedSources = useQuery({ queryKey: ['uploads', token, projectId], enabled: Boolean(token && projectId), queryFn: async () => {
+    const response = await fetch(`/api/v1/uploads?project_id=${projectId}`, { headers });
+    if (!response.ok) throw new Error('Не удалось получить список загруженных файлов');
+    return response.json() as Promise<UploadSource[]>;
   }});
   const units = useQuery({ queryKey: ['units', token], enabled: Boolean(token), queryFn: async () => {
     const response = await fetch('/api/v1/units', { headers });
@@ -110,7 +120,7 @@ function App() {
   }, onSuccess: async (id) => {
     const response = await fetch(`/api/v1/upload-batches/${id}`, { headers });
     setBatch(await response.json() as Batch); setNotice('Оригиналы сохранены. Разбор УПД запускается из статуса пакета для CSV, XLSX и текстовых PDF.');
-    setFiles([]); await qc.invalidateQueries({ queryKey: ['projects'] });
+    setFiles([]); await qc.invalidateQueries({ queryKey: ['projects'] }); await qc.invalidateQueries({ queryKey: ['uploads', token, projectId] });
   }, onError: (error) => setNotice(error instanceof Error ? error.message : 'Ошибка загрузки') });
   const retryFailed = async () => {
     if (!batch) return;
@@ -163,6 +173,29 @@ function App() {
     if (!response.ok) { setNotice(response.status === 409 ? 'Позиция изменилась. Обновите реестр.' : 'Не удалось сохранить вид позиции.'); return; }
     await qc.invalidateQueries({ queryKey: ['positions', token, projectId] });
   };
+  const attachQuality = async (position: RegistryPosition) => {
+    const uploadId = chosenQuality[position.id]; if (!uploadId) { setNotice('Выберите загруженный подтверждающий файл.'); return; }
+    const response = await fetch(`/api/v1/project-material-positions/${position.id}/documents`, { method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify({ upload_id: uploadId }) });
+    if (!response.ok) { setNotice('Не удалось привязать файл. Проверьте, что выбран подтверждающий документ этого проекта.'); return; }
+    await qc.invalidateQueries({ queryKey: ['positions', token, projectId] }); setNotice('Файл привязан как кандидат. Проверьте заголовок, вид и применимость.');
+  };
+  const reviewQuality = async (link: QualityLink) => {
+    const draft = qualityDrafts[link.link_id];
+    if (!draft?.title.trim() || !draft.evidence.trim()) { setNotice('Укажите буквальный заголовок документа и основание применимости.'); return; }
+    const response = await fetch(`/api/v1/position-quality-links/${link.link_id}/review`, { method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify({ expected_version: link.row_version, official_title: draft.title.trim(), internal_category: draft.category, evidence_basis: draft.evidence.trim() }) });
+    if (!response.ok) { setNotice('Не удалось подтвердить связь. Проверьте версию и точное название документа.'); return; }
+    await qc.invalidateQueries({ queryKey: ['positions', token, projectId] }); setNotice('Применимость документа подтверждена. Статус комплектности зависит от правил проекта.');
+  };
+  const downloadPositionDocs = async (position: RegistryPosition) => {
+    const created = await fetch(`/api/v1/project-material-positions/${position.id}/documents/export`, { method: 'POST', headers: { ...headers, 'Content-Type': 'application/json', 'Idempotency-Key': crypto.randomUUID() }, body: JSON.stringify({ include_candidates: false }) });
+    if (!created.ok) { setNotice('Нет подтверждённых документов для выгрузки либо один из файлов недоступен.'); return; }
+    const job = await created.json() as { id: string };
+    const downloaded = await fetch(`/api/v1/exports/${job.id}/file`, { headers });
+    if (!downloaded.ok) { setNotice('Не удалось получить архив документов позиции.'); return; }
+    const url = URL.createObjectURL(await downloaded.blob());
+    const link = document.createElement('a'); link.href = url; link.download = `position-${position.id}.zip`; link.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+  };
   const openSource = async (path: string) => {
     const response = await fetch(path, { headers });
     if (!response.ok) { setNotice('Не удалось открыть исходный УПД.'); return; }
@@ -203,7 +236,39 @@ function App() {
       {projects.isError && <div className="notice error">{String(projects.error)}</div>}
       <section className="panel"><div className="row"><label>Проект<select value={projectId} onChange={e => { setProjectId(e.target.value); setZoneId(''); }}><option value="">Выберите проект</option>{projects.data?.map(project => <option key={project.id} value={project.id}>{project.name}</option>)}</select></label><button className="secondary" onClick={createProject}>Создать проект</button></div><div className="row catalog-select"><label>Зона<select value={zoneId} onChange={e => setZoneId(e.target.value)} disabled={!projectId}><option value="">Выберите зону</option>{zones.data?.map(zone => <option key={zone.id} value={zone.id}>{zone.name}</option>)}</select></label><button className="secondary" disabled={!projectId} onClick={() => void createZone()}>Создать зону</button></div></section>
       <details className="panel"><summary>Справочники проекта</summary><div className="catalog"><div><strong>Бригады</strong><button className="secondary" disabled={!projectId} onClick={() => void createCatalogItem('crews', 'бригады')}>Добавить</button>{crews.data?.map(row => <small key={row.id}>{row.name}</small>)}</div><div><strong>Материалы</strong><button className="secondary" disabled={!projectId} onClick={() => void createCatalogItem('materials', 'материала')}>Добавить</button>{materials.data?.map(row => <small key={row.id}>{row.name}</small>)}</div><div><strong>Единицы измерения</strong><button className="secondary" onClick={() => void createUnit()}>Добавить</button>{units.data?.map(unit => <small key={unit.id}>{unit.code} · {unit.name}</small>)}</div></div></details>
-      <section className="panel"><h2>Материалы и оборудование проекта</h2><p className="muted">Каждая разобранная товарная строка УПД появляется здесь сразу. Документы качества по позиции и их выгрузка добавляются на следующем этапе.</p>{registry.isError && <p className="error-text">{String(registry.error)}</p>}{registry.data?.length === 0 && <p className="muted">Позиций пока нет. Загрузите и разберите УПД.</p>}{registry.data?.map(position => <div className="file procurement-row" key={position.id}><div><strong>{position.display_name}</strong><small>УПД: строка {position.source.source_row_key} · {position.source.raw_quantity ?? 'количество неизвестно'} {position.source.raw_unit ?? ''}</small><small>Проверка названия: {position.review_status === 'reviewed' ? 'проверено' : 'требует проверки'} · Документы: {position.document_status_label}</small>{position.source.errors.length > 0 && <small className="error-text">Исходная строка неполная: {position.source.errors.join(', ')}</small>}<button className="secondary" onClick={() => void openSource(`/api/v1/procurement-documents/${position.source.procurement_document_id}/file`)}>Открыть исходный УПД</button></div><label><span>Вид позиции</span><select value={position.kind} onChange={event => void classifyPosition(position, event.target.value as RegistryPosition['kind'])}><option value="unknown">Пока не определён</option><option value="material">Материал</option><option value="equipment">Оборудование</option></select></label></div>)}</section>
+      <section className="panel">
+        <h2>Материалы и оборудование проекта</h2>
+        <p className="muted">Позиции УПД появляются после разбора. Добавьте подтверждающие файлы к нужной позиции и проверьте область применения каждого.</p>
+        {registry.isError && <p className="error-text">{String(registry.error)}</p>}
+        {registry.data?.length === 0 && <p className="muted">Позиций пока нет. Загрузите и разберите УПД.</p>}
+        {registry.data?.map(position => <div className="file procurement-row" key={position.id}>
+          <div><strong>{position.display_name}</strong>
+            <small>УПД: строка {position.source.source_row_key} · {position.source.raw_quantity ?? 'количество неизвестно'} {position.source.raw_unit ?? ''}</small>
+            <small>Проверка названия: {position.review_status === 'reviewed' ? 'проверено' : 'требует проверки'} · Документы: {position.document_status_label}</small>
+            {position.source.errors.length > 0 && <small className="error-text">Исходная строка неполная: {position.source.errors.join(', ')}</small>}
+            <button className="secondary" onClick={() => void openSource(`/api/v1/procurement-documents/${position.source.procurement_document_id}/file`)}>Открыть исходный УПД</button>
+            <div className="row"><select aria-label={`Подтверждающий файл для ${position.display_name}`} value={chosenQuality[position.id] ?? ''} onChange={e => setChosenQuality(current => ({ ...current, [position.id]: e.target.value }))}>
+              <option value="">Выберите загруженный документ</option>
+              {uploadedSources.data?.filter(file => /\.(pdf|docx|png|jpg|jpeg)$/i.test(file.display_name)).map(file => <option key={file.id} value={file.id}>{file.display_name}</option>)}
+            </select><button className="secondary" onClick={() => void attachQuality(position)}>Привязать документ</button></div>
+            {position.documents.map(link => <div className="quality-link" key={link.link_id}>
+              <strong>{link.official_title ?? 'Заголовок требует проверки'}</strong>
+              <small>{link.status === 'confirmed' ? 'Применимость подтверждена' : 'На проверке'} · {link.internal_category}</small>
+              <button className="secondary" onClick={() => void openSource(`/api/v1/quality-documents/${link.quality_document_id}/file`)}>Открыть документ</button>
+              {link.status === 'candidate' && <div className="quality-review">
+                <label>Заголовок как в документе<input value={qualityDrafts[link.link_id]?.title ?? ''} onChange={e => setQualityDrafts(current => ({ ...current, [link.link_id]: { ...(current[link.link_id] ?? { title: '', category: 'certificate', evidence: '' }), title: e.target.value } }))} /></label>
+                <label>Вид документа<select value={qualityDrafts[link.link_id]?.category ?? 'certificate'} onChange={e => setQualityDrafts(current => ({ ...current, [link.link_id]: { ...(current[link.link_id] ?? { title: '', category: 'certificate', evidence: '' }), category: e.target.value } }))}>
+                  <option value="certificate">Сертификат</option><option value="declaration">Декларация</option><option value="passport">Паспорт</option><option value="quality_passport">Паспорт качества</option><option value="refusal_letter">Отказное письмо</option><option value="information_letter">Информационное письмо</option><option value="technical_description">Техническое описание</option><option value="other">Другое</option>
+                </select></label>
+                <label>Основание применимости: артикул, марка, страница<input value={qualityDrafts[link.link_id]?.evidence ?? ''} onChange={e => setQualityDrafts(current => ({ ...current, [link.link_id]: { ...(current[link.link_id] ?? { title: '', category: 'certificate', evidence: '' }), evidence: e.target.value } }))} /></label>
+                <button onClick={() => void reviewQuality(link)}>Подтвердить связь</button>
+              </div>}
+            </div>)}
+            {position.documents.some(link => link.status === 'confirmed') && <button onClick={() => void downloadPositionDocs(position)}>Скачать подтверждающие документы позиции</button>}
+          </div>
+          <label><span>Вид позиции</span><select value={position.kind} onChange={event => void classifyPosition(position, event.target.value as RegistryPosition['kind'])}><option value="unknown">Пока не определён</option><option value="material">Материал</option><option value="equipment">Оборудование</option></select></label>
+        </div>)}
+      </section>
       <section className="panel"><h2>Новый пакет</h2><p className="muted">Можно добавить УПД, сертификаты, письма, РД и другие исходники в одной загрузке.</p>
         <label className="drop" onDragOver={e => e.preventDefault()} onDrop={e => { e.preventDefault(); setFiles(current => [...current, ...Array.from(e.dataTransfer.files)]); }}><input type="file" multiple onChange={e => setFiles(current => [...current, ...Array.from(e.target.files ?? [])])}/><strong>Перетащите файлы сюда</strong><span>или нажмите, чтобы выбрать</span><small>До 100 МиБ на файл. Исходные байты сохраняются без изменений.</small></label>
         {files.length > 0 && <div className="file-list">{files.map((file, i) => <div className="file" key={`${file.name}-${i}`}><span className="fileicon">DOC</span><div><strong>{file.name}</strong><small>{(file.size / 1024 / 1024).toFixed(2)} МиБ</small></div><button className="remove" onClick={() => setFiles(files.filter((_, index) => index !== i))}>Убрать</button></div>)}</div>}
