@@ -1,1 +1,1 @@
-"""JailDocs stage 0: executable contracts, without domain persistence."""
+"""JailDocs local utility API and domain contracts."""
