@@ -1,10 +1,10 @@
 # Техническое задание на разработку утилиты ИД
 
-Единая рабочая редакция 1.4 от 20.10.2026.
+Единая рабочая редакция 1.5 от 20.10.2026.
 
 ## 1 Назначение и статус редакции
 
-Техническое задание на разработку локальной утилиты ИД. Единая рабочая редакция 1.4 от 20 октября 2026 года. Получатель задания — Claude Code или другой исполнитель разработки.
+Техническое задание на разработку локальной утилиты ИД. Единая рабочая редакция 1.5 от 20 октября 2026 года. Получатель задания — Claude Code или другой исполнитель разработки.
 
 Цель: дать пользователю и ИИ проверяемый контекст по закупке, материалам, партиям, документам качества, фактическому монтажу, РД и рабочим DOCX. Система должна помогать искать источники, проверять комплектность и безопасно обновлять рабочую ИД.
 
@@ -21,11 +21,11 @@
 
 Требования сведены к одной формулировке. Технические решения C01–C08 зафиксированы в проектной редакции; продуктовые вопросы D сохранены отдельно. Замечания T имеют ссылку на исправление и проверку. Добавлена неизменяемая версия контекста акта, исправлены загрузка файлов MCP и учёт объёмов при смене ревизии.
 
-Этот документ и его текстовая версия содержат одну спецификацию. Редакция 1.4 включает редакцию 1.3 и единый способ загрузки документов UM-01, выбранный пользователем. Она заменяет конкурирующие формулировки прежних версий. Подтверждение заказчиком вопросов D не зафиксировано; технический выбор автора редакции не обозначается как согласование пользователя.
+Редакция 1.5 включает ранее согласованный способ загрузки UM-01 и уточнение владельца о реестре позиций УПД, документах по каждой позиции и отдельной выгрузке. Изменение зарегистрировано в `docs/decisions/2026-10-20-upd-registry.md`. Эти новые требования утверждены сообщением владельца; вопросы D07 о правилах комплектности реального проекта остаются открытыми.
 
 ### Предел готовности
 
-ТЗ подготовлено к проектированию и последовательной реализации. Работоспособность приложения, качество OCR на реальных файлах, совместимость MCP клиента и производительность ещё предстоит проверить. Приложение на основании этого документа пока не реализовано.
+Основа B01 и первоначальный табличный разбор B02 реализованы. B02 вновь открыт для автоматического реестра; документы по позиции, индикатор и её выгрузка ещё требуют реализации. Парсинг PDF/сканов УПД, качество OCR на реальных файлах, совместимость MCP клиента и производительность предстоит проверить. Отчёт этапа 2 фиксирует состояние прежнего среза.
 
 ## 2 Инструкция исполнителю Claude
 
@@ -54,7 +54,7 @@ known_limits; unresolved_D; next_stage_dependencies
 
 Остановить изменение при чужом проекте, конфликте ревизии, отсутствии требуемого evidence, противоречащем техническом признаке при подтверждении match, повреждённом blob либо превышении разрешённого распределения. Вернуть предметную ошибку и сохранить введённые данные. При неизвестной партии или реквизите разрешено сохранить черновые сведения с issue; полнота комплекта при этом не повышается.
 
-Начальный запрос Claude: «Прочитай редакцию 1.4. Верни дизайн этапа 0, цепочку зависимостей и вопросы ближайшего этапа. Для каждого отклонения укажи ID требования. Реализацию начинай после согласования дизайна».
+Запрос для продолжения разработки: «Прочитай редакцию 1.5 и HANDOFF. Сверь действующий код этапа 2 с UC-01 и A-17–A-19, реализуй недостающий автоматический реестр с миграцией и проверками. Затем выполни этап 3. Зафиксированные ранее решения дизайна сохраняются; отклонения объясняй через ID требования».
 
 ## 3 Ядро утилиты и обязательные правила
 
@@ -63,7 +63,7 @@ known_limits; unresolved_D; next_stage_dependencies
 | ID | Обязательное правило |
 | --- | --- |
 | R-01 | official_title выводится буквально по содержимому документа. internal_category хранится отдельно. «Паспорт», «Паспорт качества», информационное и отказное письма различаются. |
-| R-02 | Закупка и монтаж — отдельные величины. Количество в акте берётся из явно распределённого confirmed ActualWork. |
+| R-02 | Каждая извлечённая товарная строка УПД автоматически создаёт позицию реестра проекта со ссылкой на источник. Это регистрация материала или оборудования, требующего проверки, без утверждения факта монтажа. Количество в акте берётся из явно распределённого confirmed ActualWork. |
 | R-03 | Факт всегда имеет project и zone. Общая закупка не распределяется автоматически между АБК, КПП и другими зонами. |
 | R-04 | У факта сохраняются бригада и источник. Суммы всегда имеют явные фильтры зоны, раздела, периода и единиц. |
 | R-05 | Серийная применимость, документ партии и системное основание имеют отдельные связи и требования. |
@@ -73,7 +73,7 @@ known_limits; unresolved_D; next_stage_dependencies
 | R-09 | У active WorkingDocument один current_revision_id. Файл, контекст и история определяются этим указателем. |
 | R-10 | Неизвестное значение хранится null/unknown с причиной. Номер, дата, партия, лист РД, должность и подпись не придумываются. |
 | R-11 | RAG не создаёт confirmed связи и не закрывает комплектность. Исторические и candidate результаты имеют отдельные признаки. |
-| R-12 | Каждое автоматически извлечённое поле имеет provenance; ручное значение и подтверждение имеют actor и время. |
+| R-12 | Каждое автоматически извлечённое поле имеет provenance; ручное значение и подтверждение имеют actor и время. Исходный УПД доступен как основание позиции, но в выгрузку подтверждающих документов позиции не входит. |
 
 Core acceptance: файл можно загрузить повторно, связать со строкой закупки и материалом, подтвердить документ качества, записать факт в нужной зоне, получить current DOCX и обновить его без потери истории. Все переходы объяснимы по сохранённым источникам и review событиям.
 
@@ -82,11 +82,11 @@ Core acceptance: файл можно загрузить повторно, свя
 | ID и блок | Результат пользователя | Зависимость |
 | --- | --- | --- |
 | B01 Хранение и происхождение | Единое окно смешанной загрузки UM-01, дедупликация, staging, review, очередь, источники, backup. | Основа всех блоков. |
-| B02 Закупки и материалы | Строки УПД/счёта/накладной; raw реквизиты; несколько кандидатов; создание/подтверждение Material. | B01. |
-| B03 Качество партии и РД | Официальные заголовки, evidence, серийные/партийные/системные связи; семейства и редакции РД. | B01–B02. |
+| B02 Позиции проекта из УПД | Разбор УПД автоматически создаёт по каждой товарной строке устойчивую позицию реестра; raw реквизиты, кандидат на общую карточку Material и review видны отдельно. | B01. |
+| B03 Подтверждающие документы и РД | Загрузка файлов на конкретную позицию; буквальные заголовки, evidence, серийные/партийные/системные связи, индикатор комплектности и отдельная выгрузка позиции; семейства и редакции РД. | B01–B02. |
 | B04 Фактические объёмы | Факт по зоне/разделу/бригаде/периоду, использованные партии и unknown remainder. | B01–B03. |
 | B05 Рабочая ИД | Current DOCX, контекст по факту и РД, история, обновление, rollback, templates и reference examples. | B01–B04. |
-| B06 Комплектность и экспорт | Версионированные правила, findings, реестр XLSX, выбранные документы и ZIP manifest. | B03–B05. |
+| B06 Комплектность акта и общий экспорт | Версионированные правила, findings, реестр XLSX, выбранные документы акта и ZIP manifest. Проверка реального проекта использует утверждённый D07. | B03–B05. |
 | B07 Поиск | Точные номера и артикулы, FTS5, семантические фрагменты с provenance и строгими фильтрами. | B01 и готовые источники. |
 | B08 UI REST MCP | Единые операции доменных сервисов, локальный интерфейс и доступ агента к разрешённым данным. | Развиваются вместе с B01–B07. |
 
@@ -97,7 +97,7 @@ Core acceptance: файл можно загрузить повторно, свя
 - Один локальный пользователь, Windows 11 baseline, несколько изолированных проектов в одной установке. Общая межпроектная библиотека серийных документов остаётся расширением.
 - Импорт PDF, DOCX, изображений для OCR; XLSX/CSV индексируются как источники и реестры. Структурированное извлечение закупки проходит review.
 - Хранение и получение рабочего DOCX, обновление внешним редактором/агентом, восстановление ревизии, ручной подбор подтверждённых источников.
-- Рабочий реестр качества в XLSX и ZIP/папка связанных файлов. DOCX реестр допускается отдельным шаблонным экспортом после фиксации требований к форме.
+- Внутренний реестр позиций проекта с индикатором достаточности документов, карточкой каждой позиции и её отдельной выгрузкой; XLSX реестр и ZIP акта. DOCX реестр допускается отдельным шаблонным экспортом после фиксации требований к форме.
 
 ### Граница автоматизации
 
@@ -105,14 +105,14 @@ Core acceptance: файл можно загрузить повторно, свя
 
 ## 5 Блок согласований
 
-Здесь находятся только решения, влияющие на продукт, эксплуатацию или применение к реальному проекту. Ответ пользователя по ним пока не зафиксирован. Значение baseline описывает вариант для разработки и синтетических тестов. Статус согласования хранится отдельно.
+Здесь находятся решения, влияющие на продукт, эксплуатацию или применение к реальному проекту. Согласованный локальный режим D05 записан в `docs/decisions/README.md`; остальные вопросы сохраняют отдельный статус. Значение baseline описывает вариант для разработки и синтетических тестов.
 
 | ID и участок | Что требуется решить | Baseline и блокируемый участок |
 | --- | --- | --- |
 | D01 Границы генерации | Включать ли встроенное заполнение АОСР в первую версию. | Рекомендация: хранение, профиль извлечения АОСР и внешнее редактирование. Автогенерация ждёт отдельного решения; ядро и версии реализуются. |
 | D05 Облачные провайдеры | Разрешённые extraction/embedding провайдеры и категории передаваемых данных; разрешение передачи контекста MCP хосту. | Внутренний cloud выключен. Локальные parsers/OCR и embeddings. Блокируется отправка наружу до выбора настройки. |
 | D06 Бригада и зона | Warning с причиной override или строгий запрет. | Для fixtures warning + reason; strict режим обязателен как настройка. Применение в рабочем проекте использует его политику. |
-| D07 Правила реального проекта | Для каких групп нужны серийные, партийные и системные документы; обязательные реквизиты/приложения и severity. | В поставке есть демонстрационный RuleSet. Оценка реального комплекта требует утверждённого проектного RuleSet. Вопросы по трём АОСР перечислены в разделе 34. |
+| D07 Правила реального проекта | Для каких групп нужны серийные, партийные и системные документы; обязательные реквизиты/приложения и severity. | В поставке есть демонстрационный RuleSet. На этапе 3 реальный индикатор «достаточно» требует утверждённого проектного RuleSet; без него выводится «правила не заданы». Вопросы по трём АОСР перечислены в разделе 34. |
 | D08 Стенд и корпус | Размер корпуса файлов и chunks, оборудование и допустимая задержка. | Предлагается стенд и p95 из раздела 28. Финальная приёмка производительности зависит от согласованного профиля. |
 | D09 Поставка и лицензии | Форма распространения, офлайн пакет OCR/модели, включение PyMuPDF и installer. | Исходный код и локальные скрипты. Выбранные лицензии и зависимости проверяются до сборки installer. |
 
@@ -202,13 +202,14 @@ React UI и MCP adapter вызывают FastAPI/services. Сервисы упр
 | Discipline / ProjectDiscipline | Discipline: id, code UNIQUE, name. ProjectDiscipline: project_id, discipline_id, UNIQUE пары. Факты используют разрешённый раздел проекта. |
 | Crew | id, project_id, name, notes?, allowed_zone_id?. Составной FK сохраняет принадлежность zone проекту. null allowed_zone означает отсутствие ограничения. |
 | Material | id, project_id, canonical_name, manufacturer?, brand?, model?, article?, unit_id, material_group, technical_identity JSON, notes?, is_active, review_status, provenance_map. canonical_name сохраняет техническую идентичность; raw названия находятся у источников. |
+| ProjectMaterialPosition | id, project_id, kind material/equipment/unknown, display_name, source_procurement_item_id UNIQUE, material_id?, review_status needs_review/reviewed, row_version, provenance_map. Каждая товарная строка УПД получает собственную позицию и стабильный ID даже при неполных полях; material_id указывает на проверенную общую карточку, если она выбрана. Смена такой связи не удаляет позицию и её документы. |
 | MaterialAlias | id, material_id, alias, normalized_alias, source enum manual/upd/rd. UNIQUE(material_id, normalized_alias). Артикул сам по себе не уникален между производителями/исполнениями. |
 | Unit | id, code, display_name, dimension, allowed_scale. Отдельные коды м, шт., уп., компл.; упаковка не имеет скрытого коэффициента к метрам. |
 | LocalActor / API principal | LocalActor: id, display_name, is_active. Отдельные principal owner_ui и agent. Actor подтверждения определяется аутентификацией. Параметр JSON confirmed_by не даёт прав подтверждения. |
 
 ### Нормализация
 
-Сохранять raw и normalized отдельно. Для поиска можно унифицировать x/х/×, десятичный разделитель, Unicode dash и лишние пробелы. Значимые FRHF, FRLS, (А), Cat.5e, исп.12, PR.012031 не удаляются. Raw exact article match получает высший приоритет. Смешение латиницы и кириллицы корректируется только в поисковом представлении.
+Сохранять raw и normalized отдельно. Для поиска можно унифицировать x/х/×, десятичный разделитель, Unicode dash и лишние пробелы. Суффиксы марки, исполнение, размер и артикул сохраняются. Например, FRHF и FRLS либо СМД и СМО в синтетическом тесте обозначают различающиеся исходные позиции; совпадение остальных слов не даёт права их объединить. Это примеры проверки сопоставления, их наличие в реальном проекте не предполагается. Raw exact article match получает высший приоритет. Смешение латиницы и кириллицы корректируется только в поисковом представлении.
 
 ### Изоляция проектов и удаление
 
@@ -238,15 +239,17 @@ PDF anchor: physical_page, printed_sheet?, bbox в PDF points с началом 
 | Сущность | Поля и ограничения |
 | --- | --- |
 | ProcurementDocument | id, project_id, component_id UNIQUE, blob_id (derived из component), doc_kind UPD/invoice/delivery_note, number?, doc_date?, supplier?, buyer?, extraction_status new/parsed/reviewed/error, provenance_map. Исходный файл всегда доступен. |
-| ProcurementItem | id, procurement_document_id, source_row_key, line_no?, raw_name, raw_article?, raw_manufacturer?, quantity_scaled?, unit_id?, raw_quantity?, raw_unit?, material_id?, match_status unmatched/candidate/confirmed/rejected, review_status, provenance_map. UNIQUE(document_id, source_row_key). |
+| ProcurementItem | id, procurement_document_id, source_row_key, line_no?, raw_name, raw_article?, raw_manufacturer?, quantity_scaled?, unit_id?, raw_quantity?, raw_unit?, material_id?, match_status unmatched/candidate/confirmed/rejected, review_status, provenance_map. UNIQUE(document_id, source_row_key); после успешного разбора обязательна связанная ProjectMaterialPosition. |
 | MaterialMatchCandidate | id, procurement_item_id, material_id, score, factors JSON, blocking_conflicts JSON, matcher_version, decision candidate/confirmed/rejected, review_state. UNIQUE(item_id, material_id, matcher_version). |
 | SupplyLot | id, project_id, material_id, procurement_item_id?, lot_number?, manufacture_date?, length_or_qty_scaled?, unit_id, notes?, provenance_map. Номер партии может быть неизвестен; номер не считается глобально уникальным. |
 
 ### Процесс и результат B02
 
-Парсер сохраняет каждую исходную товарную строку, её количество, единицу, код/артикул и изготовителя. При ошибке отдельного поля строка остаётся incomplete и не участвует в подтверждённых суммах. Review полей и подтверждение material match — разные действия. Непривязанная позиция видна в очереди unmatched; её приобретённое количество не исчезает из исходного УПД.
+После загрузки и разбора УПД парсер сохраняет каждую исходную товарную строку, количество, единицу, код/артикул и изготовителя. В той же идемпотентной транзакции по каждой строке он создаёт ProjectMaterialPosition в выбранном проекте. Позиция сразу видна в «Материалах и оборудовании проекта» с исходным названием, ссылкой на строку УПД и признаком «требует проверки». Отсутствие названия или ошибка поля не скрывает позицию; показывается исходная строка и причина неполноты. Повторная обработка того же компонента/строки переиспользует её ID. Новый физический УПД создаёт новые исходные позиции, даже при одинаковом названии.
 
-material_id строки означает только confirmed match. Несколько candidate хранятся в MaterialMatchCandidate. Подтверждение существующей карточки или создание новой из строки атомарно сохраняет material_id и ReviewEvent. Новая каноническая карточка подтверждается пользователем; raw_name остаётся исходным.
+ProjectMaterialPosition служит адресом для последующей загрузки документов; она существует до подтверждения распознанных полей и до сопоставления с общей карточкой Material. material_id строки и позиции означает только подтверждённую пользователем связь с Material. Кандидаты хранятся в MaterialMatchCandidate. Проверка/объединение одинаковых позиций либо создание общей канонической карточки выполняются отдельным review с источником и ReviewEvent. Сходство названия не объединяет их автоматически; подтверждение общей карточки не переносит документы на другую позицию без отдельной подтверждённой применимости. Raw_name и прежние связи сохраняются.
+
+Термин «закупочный материал» в интерфейсе не используется. «Позиция УПД» означает строку источника, «позиция реестра» означает созданную по ней запись проекта, «материал/оборудование» означает предмет карточки, «факт работ» означает подтверждённое использование на объекте. УПД служит источником появления позиции и количеством поступления. Наличие записи не означает монтаж или применимость любого приложенного сертификата.
 
 ### Explainable matching
 
@@ -258,7 +261,7 @@ material_id строки означает только confirmed match. Неск
 | Технические признаки | 0.15 | Сечение, пары, диаметр, размер, категория. |
 | Семантическое название | 0.05 | Дополнительный фактор. Сходство не подтверждает равенство. |
 
-Score — эвристический балл, который не считается калиброванной вероятностью. Отсутствующий фактор показывается как unknown; его вес не перераспределяется скрыто. Конфликт СМД/СМО, FRHF/FRLS, артикула или исполнения сохраняется независимо от score. Baseline auto-confirm выключен.
+Score — эвристический балл, который не считается калиброванной вероятностью. Отсутствующий фактор показывается как unknown; его вес не перераспределяется скрыто. Различие артикула, марки или исполнения сохраняется независимо от score. Пары FRHF/FRLS и СМД/СМО используются только как синтетические проверки этой защиты. Автоматическое создание позиции реестра включено; автоматическое подтверждение идентичности с другой карточкой выключено.
 
 Результат: пользователь видит все строки, может открыть источник, объяснить match, подтвердить или отклонить его и видеть закупки материала по документам. Ни закупка, ни спецификация РД автоматически не создают ActualWork.
 
@@ -267,6 +270,7 @@ Score — эвристический балл, который не считае�
 | Сущность | Поля и ограничения |
 | --- | --- |
 | QualityDocument | id, project_id, component_id UNIQUE, blob_id (derived из component), official_title?, internal_category, document_number?, issue_date?, valid_from?, valid_to?, issuer?, manufacturer?, applicant?, scope_text?, review_status new/reviewed/needs_review, provenance_map. Исходные extraction данные находятся в observations. |
+| PositionQualityLink | id, project_id, position_id, quality_document_id, relation_scope series/batch/system/other, status candidate/confirmed/rejected, evidence_basis, evidence_observation_ids, review_event_id?, confirmed_at?. UNIQUE(position_id, quality_document_id, relation_scope). Связь файла с конкретной позицией реестра; candidate виден, confirmed требует проверки применимости. |
 | MaterialQualityLink | id, project_id, material_id, quality_document_id, relation_scope series/batch/system/other, status candidate/confirmed/rejected, evidence_basis, evidence_observation_ids, review_event_id?, confirmed_at?. UNIQUE(material_id, quality_document_id, relation_scope). |
 | BatchQualityLink | id, project_id, batch_id, quality_document_id, status candidate/confirmed/rejected, evidence_basis, evidence_observation_ids, review_event_id?, confirmed_at?. UNIQUE(batch_id, quality_document_id). |
 | Internal category | certificate, declaration, passport, quality_passport, information_letter, refusal_letter, sgr, technical_description, other. Enum не подменяет official_title. |
@@ -280,6 +284,8 @@ Score — эвристический балл, который не считае�
 ### Серийный партийный и системный документ
 
 Серийный документ связывается с Material. Партийный — с конкретным SupplyLot через BatchQualityLink; общий material link не закрывает обязательность паспорта использованной партии. Системный документ хранит relation_scope=system и отдельное ручное основание выбранного решения. Применимость ОКЛ не распространяется автоматически на все кабели и крепления.
+
+Пользователь может открыть позицию реестра и загрузить относящиеся к ней сертификат, декларацию, паспорт, отказное или информационное письмо, техническую документацию и приложения. Файл сохраняется как QualityDocument/Blob, а предложенная PositionQualityLink получает status=candidate до проверки содержания, области действия и evidence. Подтверждённая связь с Material или SupplyLot может переиспользоваться после отдельной проверки её применимости к данной позиции. Заголовок и вид письма определяются содержимым файла. УПД показывается в карточке в разделе «Источник позиции»; он не выступает QualityDocument и не закрывает требования.
 
 ### Проверка даты
 
@@ -360,7 +366,7 @@ Template и reference example различаются. Создание из Temp
 | ImportJob | queued, running, needs_review, committed, failed, canceled. Running имеет lease/heartbeat; истёкший lease возвращает задачу в retry. Ошибка файла не отменяет пакет. |
 | StagingRecord | extracted, needs_review, approved, committed, rejected. Commit относится к конкретной version и accepted observations; повтор идемпотентен. |
 | Material / QualityDocument | review_status new, needs_review, reviewed. Проверка карточки не подтверждает автоматически все её связи. |
-| ProcurementItem | review_status incomplete/needs_review/reviewed и отдельный match_status. Несопоставленная reviewed строка сохраняет raw данные. |
+| ProcurementItem / ProjectMaterialPosition | Строка имеет review_status incomplete/needs_review/reviewed и отдельный match_status. Её позиция реестра создаётся при разборе и остаётся видимой независимо от match; документальный индикатор и review идентичности рассчитываются отдельно. |
 | Quality link | candidate, confirmed, rejected. Derived validity и review_state независимы. Baseline подтверждение пользователя обязательно. |
 | ActualWork | reported, confirmed. Confirmed требует источника/manual event. Исправление сохраняет историю и инвалидирует связанные отчёты. |
 | WorkContext / Revision | Контекст draft редактируется с row_version, frozen неизменяем. Active current указывает на готовый файл и frozen контекст. Rollback создаёт N+1. |
@@ -381,15 +387,17 @@ Source text рассматривается как данные. Инструкц
 
 ### UC 01 УПД
 
-UC-01: пользователь загружает файл; API сохраняет hash/blob/staging/job; worker извлекает строки и candidates с provenance; пользователь принимает конкретную версию staging; API одной транзакцией сохраняет доменные записи и outbox; повтор возвращает существующий результат.
+UC-01: пользователь загружает УПД в выбранный проект; API сохраняет hash/blob/staging/job; worker извлекает товарные строки с provenance и сразу создаёт по каждой позицию реестра. UI показывает их даже до проверки распознавания. Для каждой позиции предлагаются кандидаты общей карточки Material; пользователь исправляет поля и подтверждает соответствие при необходимости. Затем он загружает документы по отдельным позициям и видит результат проверки достаточности. Повтор разбора возвращает прежние ID. Если PDF/скан пока нельзя надёжно разобрать, job остаётся needs_review с видимой причиной и исходником; позиции появляются после извлечения строк или ручной разметки, без выдуманных товарных строк.
 
-Fixture на 14 строк: 10 кандидатов существующих материалов, 2 предложения новых карточек, 2 unmatched. До review confirmed совпадения автоматически не создаются. Отдельный A-02 fixture содержит 10 строк и проверяет сохранение каждой строки.
+Fixture на 14 строк создаёт 14 позиций реестра: 10 с кандидатами существующих Material, 2 с предложением новой общей карточки, 2 без кандидатов. Ни одна позиция не исчезает до review; confirmed совпадения автоматически не создаются. Отдельный A-02 fixture проверяет 10 исходных строк и 10 позиций. FRHF/FRLS и СМД/СМО относятся к тестам возможного ошибочного объединения, а не к категориям документов.
 
 ### UC 02 Пакет качества
 
 UC-02: пакет создаёт job на каждый PDF; worker извлекает титулы и приложения; пользователь подтверждает поля и evidence links; API сохраняет quality документы; ошибки остаются на уровне файлов.
 
 Каждый из 20 PDF имеет свою job, ошибки и review. Официальный заголовок определяется содержимым. Многостраничные приложения сохраняются в компоненте документа и участвуют в evidence поиска.
+
+UC-09: в реестре пользователь открывает позицию, загружает сертификаты/письма/паспорта и при необходимости приложения; получает явный список привязанных файлов, их status и причину нехватки. После проверки применимости и правил комплектности позиция получает индикатор достаточности. Действие «Скачать документы позиции» выдаёт только её подтверждающие файлы; доступ к исходному УПД остаётся отдельно в карточке.
 
 ## 18 Обновление DOCX и устойчивость current
 
@@ -444,6 +452,10 @@ Outbox создаётся вместе с доменным COMMIT. Worker фик
 | CompletenessReport | id, target_type/id, context_id?, rule_set_version, reference_date/interval, source_versions, status OK/WARNING/BLOCKER, findings, checked_at, stale. Finding: rule ID, affected IDs, expected/observed, evidence и действие. |
 | ExportJob | id, target_type/id, context_id?, selection_mode, include_candidates, format, status, manifest_blob_id?, output_blob_id?, errors. Пакет — производный результат, исходники не перемещаются. |
 
+### Индикатор документов позиции реестра
+
+Карточка показывает отдельный от review названия признак: `нет файлов`, `на проверке`, `не хватает`, `достаточно` либо `правила не заданы`. Рядом всегда видны проверенные документы, кандидатные связи и конкретные недостающие категории/партии/приложения. При отсутствии утверждённого RuleSet проекта отображается `правила не заданы`; демонстрационный RuleSet даёт только учебную оценку с явной меткой. `Достаточно` появляется при действующем RuleSet, когда обязательные для данной позиции документы загружены, reviewed, confirmed применимы к её марке/артикулу/партии/дате и отсутствуют блокирующие findings. Любой новый файл сам по себе индикатор не повышает. Пересмотр документов, правил или даты делает результат stale до пересчёта. D07 определяет точные категории и обязательность сертификата, письма, паспорта либо системного подтверждения по группе для реального проекта; форму АОСР и фактический состав приложений используют как источники настройки, без общего правила «каждому материалу нужен любой сертификат или любое письмо».
+
 ### Проверки материала и акта
 
 - Серийное требование закрывается reviewed документом и confirmed MaterialQualityLink нужной category/scope/evidence.
@@ -455,6 +467,8 @@ Outbox создаётся вместе с доменным COMMIT. Worker фик
 Итоговый уровень — максимальная severity. Отчёт содержит reference date и основания правил. Demonstration RuleSet не объявляет юридическую обязательность реальных документов. Проверка зарегистрированных данных и content review DOCX возвращаются отдельно.
 
 ### Выбор файлов и реестр
+
+Для конкретной ProjectMaterialPosition действие «Скачать документы позиции» создаёт ZIP из подтверждённых относящихся к ней файлов (включая подтверждённые приложения и документы партии, если связь применима именно к этой позиции). Файлы со статусом candidate/rejected в обычную выгрузку не включаются; пользователь может запросить candidate отдельной опцией с явной пометкой в manifest. УПД, накладная и счёт исключены из этой выгрузки; источник скачивается отдельным действием «Открыть УПД». Если PDF содержит вместе УПД и подтверждающий документ, экспорт допускает только проверенный отдельный компонент/производный файл без страниц УПД; без надёжного отделения файл блокируется с причиной, исходный blob сохраняется. Manifest перечисляет ID позиции, список quality document/link IDs, исходные имена, SHA-256, статус и роль каждого файла. Пустой подтверждённый комплект возвращает понятное состояние и список причин, не архив, помеченный как полный. Повторный экспорт детерминирован по выбранным связям и versions; перед выдачей проверяются hash и project scope.
 
 Selected режим включает WorkQualitySelection current контекста. Если выбор отсутствует, UI предлагает confirmed applicable варианты для review. Режим all_confirmed_applicable задаётся явно. Охват project/zone/discipline строится через факт/связи выбранного набора, а не через весь физический каталог.
 
@@ -471,6 +485,7 @@ ZIP содержит файл один раз, manifest.json и manifest.txt. Ma
 | GET /projects, /zones, /crews, /disciplines | Фильтры project_id и query; ID и display names. POST/PATCH справочников доступны owner_ui с expected_version. |
 | GET /jobs/{id}, /staging/{id} | Статус, progress, attempt, отдельные ошибки; version, observations, raw tables, proposed fields и кандидаты. |
 | GET /materials и /{id} | Карточка и поиск по имени/артикулу/alias. Filters: project, group, manufacturer, review_status. |
+| GET /project-material-positions и /{id} | Внутренний реестр проекта: все товарные позиции УПД, их source row, вид material/equipment/unknown, проверка identity, документы по позиции, индикатор достаточности с RuleSet/version и findings. |
 | GET /materials/{id}/documents<br>/procurements, /actual-work, /working-documents | Раздельные confirmed/candidate связи, исходные закупки, факт по зонам и обратные использования в current/history. |
 | GET /procurements и /{id}<br>GET /quality-documents и /{id} | Состав строк либо quality карточка с official_title, scope/evidence и validity по reference_date. |
 | GET /supply-lots<br>GET /actual-work | Фильтры project/zone/discipline/crew/material/period/status; unknown партии и source. |
@@ -491,10 +506,11 @@ ZIP содержит файл один раз, manifest.json и manifest.txt. Ma
 | --- | --- |
 | POST /uploads | Multipart file, project_id, purpose, target_id?, batch_id/client_item_key?. 201 новый blob или 200 reused; upload_id/blob_id/sha256. |
 | POST /ingest/{kind} | upload_id, project_id, component ranges?. kind auto/procurement/quality/design/source (UM-01). 202 job_id; повтор возвращает существующий component/job result. |
-| POST /staging/{id}/commit | expected_staging_version, accepted_observation_ids, decisions. Атомарный commit и доменные IDs. |
+| POST /staging/{id}/commit | expected_staging_version, accepted_observation_ids, decisions. Проверяет поля/совпадения уже созданных при разборе позиций; возвращает устойчивые IDs. |
 | POST /materials<br>PATCH /materials/{id} | Карточка с Unit/identity; PATCH expected_version. Создание из ProcurementItem выполняется с match одной транзакцией. |
 | POST /procurement-items/{id}/confirm-material | material_id, candidate_id?, expected_version, reason. Actor определяется principal; конфликтующие признаки требуют явного ручного решения. |
 | POST /quality-links, /batch-quality-links<br>POST /links/{kind}/{id}/review | target IDs, scope, evidence; review action confirmed/rejected, expected_version. Owner UI подтверждает; agent создаёт только разрешённые proposals. |
+| POST /project-material-positions/{id}/documents | upload_id, proposed scope и необязательные evidence hints; создаёт candidate связь с документом этой позиции, затем отдельный review подтверждает применимость. |
 | POST/PATCH /actual-work<br>POST /actual-work/{id}/confirm | Поля факта, uses of lots, expected_version и source review. Исправление уже используемого факта создаёт stale/issue для текущих актов. |
 | POST /working-documents | Project, type, title, zone/discipline?, upload_id?. Без файла draft; с файлом и frozen контекстом revision 1 и current. |
 | POST /working-documents/{id}/contexts<br>PUT /contexts/{id} | Draft от base_revision_id; PUT links, allocations, act_content_snapshot по схеме; expected_version. Frozen неизменяем. |
@@ -503,6 +519,7 @@ ZIP содержит файл один раз, manifest.json и manifest.txt. Ma
 | POST /working-documents/{id}/rollback | source_revision_id, expected_revision_id, change_note. Создаёт N+1 с проверенными распределениями. |
 | POST /design-documents/{id}/revisions<br>POST .../set-current | upload_id и metadata review; revision_id и expected_current_id для переключения. |
 | POST /exports/quality-package<br>POST /exports/quality-register | target/context, selected или all_confirmed_applicable, include_candidates=false; 202 export_job_id. |
+| POST /project-material-positions/{id}/documents/export | Экспорт подтверждающих файлов только выбранной позиции; `include_candidates=false` по умолчанию, УПД исключён. 202 export_job_id, результат по GET /exports/{id}/file. |
 | POST /maintenance/backup<br>GET /maintenance/integrity | Owner only. Restore и migrations — CLI при остановленных записях. |
 
 Все создающие POST используют idempotency_key. Одинаковый ключ/тело возвращает прежний result_id; другое тело даёт 409 IDEMPOTENCY_CONFLICT. PATCH/PUT требуют expected_version; revision — expected_revision_id. Новая карточка draft использует expected_revision_id=null.
@@ -536,13 +553,13 @@ Envelope: schema_version, entity_id/type, display_name, facts, links, sources, f
 
 ## 24 Интерфейс и пользовательские сценарии
 
-Три основные формы: УПД — строки и candidates слева, preview/provenance справа; материал — идентичность, закупка/факт/партии и confirmed/candidate документы; АОСР — current/context/history, факт, pinned РД, content review и выбор пакета.
+Три основные формы: УПД — исходные строки и созданные позиции реестра с candidates, preview/provenance; материалы и оборудование — каждая позиция, её источник УПД, документы, индикатор и выгрузка; АОСР — current/context/history, факт, pinned РД, content review и выбор пакета.
 
 | Область UI | Обязательное поведение |
 | --- | --- |
 | Обзор проекта | Счётчики материалов, новых УПД, needs_review документов, рабочих актов и conflicts. Единое окно «Загрузить документы» (UM-01); факт/комплект/поиск. |
 | Поступления | Raw строки, qty/unit, candidates, факторное объяснение и preview. Пакетное принятие показывает выбранные строки. |
-| Материалы | Вкладки Закупки/Документы/Факт/Используется в ИД/Алиасы. Количества раздельно по единицам и зонам. |
+| Материалы и оборудование проекта | Позиции возникают при разборе УПД; отдельные иконки «достаточно», «не хватает», «на проверке», «правила не заданы» имеют текстовую подпись и причины. Карточка: источник УПД, загруженные сертификаты/письма/паспорта, подтверждённые связи, факт и действие выгрузки документов позиции. Количества поступления и факта раздельно. |
 | Качество | Крупный official_title, категория отдельно, evidence и страницы приложений. Candidate визуально и программно различим. |
 | Факт монтажа | Zone/discipline/crew/period/material/source. Lot uses и неизвестный остаток; warning/strict по политике. |
 | Рабочая ИД | Дерево zone/discipline/type. Current, immutable context, draft отдельно, история/rollback, pinned РД, content review и ZIP selection. |
@@ -586,12 +603,12 @@ Cloud keys хранятся вне обычных logs/backup. В logs — IDs/h
 | --- | --- | --- |
 | 0 Дизайн | Зафиксировать C01–C08, OpenAPI/MCP schemas, ERD, state transitions, D boundaries и fixture plan. Skeleton и MCP contract stub. | Согласован дизайн; доступен список локальных блокировок. |
 | 1 Основа B01 | SQLite/Alembic, Project/Zone/Crew/Material/Unit, Blob, upload/staging/job/review/provenance foundation, backup smoke. UI/API смешанной загрузки UM-01 и статусы пакета. | A-01/A-14; restart, Unicode, initial migrations. |
-| 2 Закупки B02 | ProcurementDoc/Item/MatchCandidate; parsing, review, создание/подтверждение Material. | A-02/A-03/A-16, повтор commit и 14-строчный UC-01. |
-| 3 Качество и РД B03 | QualityDocument, lot links, DesignDocument/Revision, evidence review. REST и первые реальные MCP read инструменты. | A-04/A-05; серия/партия, приложения и pinned source identity. |
+| 2 Позиции УПД B02 | ProcurementDoc/Item/MatchCandidate, разбор и review, автоматическое создание ProjectMaterialPosition для каждой извлечённой строки. Сопоставление с общей Material проверяется отдельно. Расширить путь для PDF/сканов и ручной разметки строк; до его реализации явно показывать границу поддерживаемых форматов. | A-02/A-03/A-16/A-17, повтор разбора и 14-строчный UC-01. Этап закрывается после дополнения уже существующего табличного среза. |
+| 3 Документы позиций и РД B03 | QualityDocument, PositionQualityLink и lot links, evidence review, загрузка файлов на позицию, базовый RuleSet/индикатор позиции и её отдельная ZIP выгрузка; DesignDocument/Revision. REST и первые MCP read инструменты. | A-04/A-05/A-18/A-19, UC-09; серия/партия, приложения, статус, экспорт без УПД. |
 | 4 Поиск B07 | Chunks/SourceBinding/FTS5/LanceDB, outbox, generation и global search. | A-09; degraded mode, strict filters, восстановление индекса. |
 | 5 Факт B04 | ActualWork, lot uses, conversions, zone/crew policies, source review. | A-06/A-07; unknown партия, точные decimals. |
 | 6 Рабочая ИД B05 | Context drafts/frozen, allocations, current/revisions, templates/examples, optimistic save и rollback. MCP current read. | A-10/A-11/A-12; concurrency и context/file consistency. |
-| 7 Комплект B06 | RuleSet, reports, selected exports, XLSX, ZIP/manifest. | A-08/A-13; batch applicability, stale report и scope. |
+| 7 Комплект акта B06 | Расширить правила позиции до версионированного RuleSet акта, reports, selected exports, XLSX и ZIP/manifest. | A-08/A-13; batch applicability, stale report и scope. |
 | 8 MCP B08 | Полный набор tools/resources, file tickets, create revision и export E2E. | MCP UC-05 и contract/security tests. |
 | 9 Поставка | Windows scripts/installer, backup/restore hardening, integrity, документация и весь E2E. | A-15 и весь набор A/B/UC; D07–D09 для real release. |
 
@@ -613,7 +630,7 @@ fixtures/synthetic/; scripts/; pyproject.toml; package.json
 | ID | Проверяемое поведение |
 | --- | --- |
 | A-01 | Повторный PDF не создаёт второй blob; hash и bytes идентичны. |
-| A-02 | УПД с 10 строками создаёт 10 исходных позиций с raw_name/qty/unit; ошибки полей не скрывают строку. |
+| A-02 | УПД с 10 строками сохраняет 10 исходных ProcurementItem с raw_name/qty/unit; ошибки полей не скрывают строку. |
 | A-03 | СМД 19–20 не получает auto-match с СМО 19–20; conflicting token показан. |
 | A-04/A-05 | Информационное письмо именуется по содержимому. «Паспорт» и «Паспорт качества» различаются. |
 | A-06/A-07 | Закупка и факт по АБК/КПП раздельны; crew conflict проверен для warning и strict. |
@@ -625,6 +642,9 @@ fixtures/synthetic/; scripts/; pyproject.toml; package.json
 | A-14 | Обычное удаление достижимого blob/связанной карточки отклонено. |
 | A-15 | Restore в новый каталог сохраняет IDs/FK/SHA/current; поиск работает после reindex. |
 | A-16 | Каждое extraction поле имеет observation/anchor, ручное — actor/manual event. |
+| A-17 | Сразу после успешного разбора 10 строк УПД в реестре проекта видны 10 ProjectMaterialPosition со стабильными ID и ссылками на source row. До review они существуют; повтор разбора не удваивает их. Две похожие строки разных УПД остаются отдельными до проверенного сопоставления. Неполная строка видна с причиной; без извлечённой строки парсер её не выдумывает. |
+| A-18 | В выбранную позицию загружаются сертификат, отказное/информационное письмо и другие документы. Списки candidate/confirmed и source УПД раздельны. Индикатор «достаточно» получается только по действующему RuleSet, reviewed и confirmed применимым документам, включая срок/партию, где требуется. При отсутствии правила виден статус «правила не заданы», при нехватке указан точный пункт. Смена правила/связи делает оценку stale. |
+| A-19 | Выгрузка одной позиции содержит все её подтверждённые применимые файлы и manifest с ID/хешами. УПД отсутствует в списке и ZIP; документ другой позиции без подтверждённой связи отсутствует. Candidate попадает только по явной опции и маркируется. Повтор и повреждённый blob проверены. |
 
 ### Дополнительные тесты B
 
@@ -643,7 +663,7 @@ fixtures/synthetic/; scripts/; pyproject.toml; package.json
 
 ### Обязательный синтетический контекст
 
-Проект ЦВСИГ; зоны АБК и КПП; бригада 1 ограничена АБК, бригада 2 — КПП. Общая закупка кабеля 300 м, confirmed факт АБК 239,9 м. Материалы КПСнг(А)-FRHF 1×2×0,5 и 1×2×1, FRLS как конфликтный вариант, PR.012031 Ø20, СМД/СМО 19–20, труба ПВХ Ø20 trg-20-2m, ОГНЕЗА-ВГ 105031.
+Проект ЦВСИГ; зоны АБК и КПП; бригада 1 ограничена АБК, бригада 2 — КПП. Общая закупка кабеля 300 м, confirmed факт АБК 239,9 м. Среди синтетических позиций: КПСнг(А)-FRHF 1×2×0,5 и 1×2×1, PR.012031 Ø20, труба ПВХ Ø20 trg-20-2m, ОГНЕЗА-ВГ 105031. FRHF/FRLS и СМД/СМО 19–20 присутствуют как отдельные тестовые пары близких наименований для защиты от ошибочного объединения; они не задают словарь обязательных материалов проекта.
 
 Документы: информационное письмо с filename «отказное», отдельные паспорт и паспорт качества, серийный сертификат с приложениями, партия A/B, скан с ошибками Н/Н0 и кириллицы/латиницы. РД имеет старое и новое исполнение ШПС-24; конфликт закрывается по выбранной reviewed revision. Реальные файлы в репозиторий не включаются.
 
@@ -657,7 +677,7 @@ fixtures/synthetic/; scripts/; pyproject.toml; package.json
 
 ### Definition of Done
 
-- Пользователь проходит UC-01–UC-08 и A-01–A-16; B тесты закрывают новые архитектурные риски. Профиль АОСР проходит AOSR-01–AOSR-08 из раздела 35; загрузка — UM-T01–UM-T06 из раздела 37.
+- Пользователь проходит UC-01–UC-09 и A-01–A-19; B тесты закрывают новые архитектурные риски. Профиль АОСР проходит AOSR-01–AOSR-08 из раздела 35; загрузка — UM-T01–UM-T06 из раздела 37.
 - Миграции от пустой БД и upgrade предыдущей версии проходят; unit/integration/contract/E2E результаты приложены.
 - WorkingDoc получает current, pinned context и review; новый файл и rollback не теряют историю.
 - Confirmed/candidate, series/batch/system, закупка/факт/объём акта различимы во всех адаптерах.
@@ -673,7 +693,7 @@ fixtures/synthetic/; scripts/; pyproject.toml; package.json
 
 Матрица подтверждает охват всех разделов исходной версии 1.0. Повторные формулировки сведены к указанным нормативным разделам 1.4. Изменённые правила current, РД, контекста и подтверждений имеют решения C и проверки T/B.
 
-| Исходные разделы | Содержание | Разделы редакции 1.4 |
+| Исходные разделы | Содержание | Разделы редакции 1.5 |
 | --- | --- | --- |
 | 0 и 0.1 | Порядок работы Claude, качество кода, миграции, provenance и тесты | 2, 8–10, 16, 26–28 |
 | 1 | Назначение, обязательные функции и исключения | 1, 3–4 |
@@ -873,7 +893,7 @@ UM-01. Основной пользовательский способ ввода
 
 | Группа документов | Результат извлечения | Что подтверждает пользователь |
 | --- | --- | --- |
-| УПД и накладные | Реквизиты, строки, артикулы, количество, единицы. | Поля строк и сопоставление с карточками материалов. |
+| УПД и накладные | Реквизиты, строки, артикулы, количество, единицы; позиции реестра УПД возникают сразу после разбора. | Поля строк, вид материала/оборудования и сопоставление с общей карточкой. |
 | Сертификаты и декларации | Буквальный заголовок, номер, даты, область действия, приложения. | Применимость к материалу/партии/системе и evidence. |
 | Паспорта качества | Материал, изготовитель, партия, даты и характеристики. | Принадлежность поставке и использованной партии. |
 | Письма и документация материалов | Буквальное название, реквизиты, содержание, технические признаки. | Категория, назначение и связи с материалами. Filename служит подсказкой. |
@@ -898,7 +918,7 @@ UM-01 использует общие сервисы B01–B03/B05, правил
 | Состояние позиции | uploading, uploaded, processing, needs_review, imported, failed, canceled. Повтор исходника дополнительно помечается reused с ссылкой на существующий результат. Imported означает завершённый доменный импорт; готовность индекса, review полей и link status показываются отдельно. |
 | Ошибки и повторы | У каждого файла отдельный результат. Ошибка одной позиции сохраняет успешные результаты остальных. «Повторить» действует на выбранную позицию с idempotency key; рестарт восстанавливает пакет и jobs. Загрузка одинаковых bytes переиспользует Blob и сохраняет UploadEvent. |
 | Проверка и область | Зона/раздел пакета — подсказки. Несовпадения с содержимым видны до commit. Перенос между проектами требует отдельного выбора проекта и проверки доступа. Один PDF может содержать несколько логических документов; исходник и приложения сохраняются. |
-| Этапы | Этап 1: окно, пакет, запись оригиналов и статусы. Этапы 2–3: извлечение закупки/качества/РД и review. Этап 6: рабочий DOCX и профиль АОСР. Этап 8: полный MCP. Сквозная приёмка выполняется после готовности соответствующих обработчиков. |
+| Этапы | Этап 1: окно, пакет, запись оригиналов и статусы. Этап 2: разбор УПД и автоматические позиции; этап 3: документы позиции, индикатор, её экспорт и РД. Этап 6: рабочий DOCX и профиль АОСР. Этап 8: полный MCP. Сквозная приёмка выполняется после готовности соответствующих обработчиков. |
 
 ### Проверки UM-T01–UM-T06
 

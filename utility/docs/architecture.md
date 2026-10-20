@@ -1,6 +1,6 @@
 # Архитектура утилиты
 
-Основание — SPEC.md 1.4, разделы 3–4, 8, 25–26 и 36–37. Дизайн согласован;
+Основание — SPEC.md 1.5, разделы 3–4, 8, 11–12, 20, 25–27 и 36–37. Дизайн согласован;
 этапы 0 и 1 реализованы. Доступ к архиву репозитория осуществляется явным импортом.
 Существующие каталоги архива остаются самостоятельными исходниками.
 
@@ -34,8 +34,8 @@ MCP промышленной версии вызывает локальный AP
 | Требования | Механизм реализации | Этап и доказательство |
 | --- | --- | --- |
 | R-01, R-10 | raw/normalized раздельно; null и missing_reason; заголовок по источнику | 2–3, A-04/A-05/A-16 |
-| R-02–R-04 | раздельные закупка, ActualWork, allocation; zone/project/crew/unit filters | 5–6, A-06/A-07/B-03 |
-| R-05–R-06 | series/batch/system links, evidence, owner review | 3/7, A-08/B-02 |
+| R-02–R-04 | автоматическая позиция реестра из строки УПД; раздельные закупка, ActualWork, allocation; zone/project/crew/unit filters | 2/5–6, A-17/A-06/A-07/B-03 |
+| R-05–R-06 | связь файла с конкретной позицией, series/batch/system links, evidence, owner review | 3/7, A-18/A-19/A-08/B-02 |
 | R-07–R-09 | immutable blobs, component identity, один current, frozen context | 1/6, A-01/A-10/A-11/B-04 |
 | R-11 | current-only visibility, candidates маркируются, RuleSet использует confirmed | 4/7, A-09/B-06 |
 | R-12 | observations, anchors, review audit; actor из principal | 1–3, A-16/B-09 |

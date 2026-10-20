@@ -19,8 +19,8 @@ OpenAPI validation, snapshot drift и реальный MCP stdio handshake/call/
 | Этап | Приёмка из ТЗ | Fixtures |
 | --- | --- | --- |
 | 1 | A-01/A-14; B-01/B-08; UM-T01/T02/T03 инфраструктура | повтор bytes, Unicode filename, corrupt container, unsafe path, restart/lease |
-| 2 | A-02/A-03/A-16; B-09; UC-01 | УПД 10 строк отдельно от 14 строк; conflicting СМД/СМО, FRHF/FRLS, duplicate source rows |
-| 3 | A-04/A-05; B-02/B-05 | буквальные титулы, letter с filename «отказное», приложения, партии A/B, две revision РД |
+| 2 | A-02/A-03/A-16/A-17; B-09; UC-01 | УПД 10 строк создаёт 10 позиций реестра до review; 14 строк остаются отдельным тестом; пары СМД/СМО и FRHF/FRLS проверяют защиту от ошибочного объединения, повтор разбора сохраняет ID |
+| 3 | A-04/A-05/A-18/A-19; B-02/B-05; UC-09 | документы на конкретной позиции, индикатор по действующему RuleSet, ZIP без УПД; буквальные титулы, приложения, партии A/B, две revision РД |
 | 4 | A-09/B-06 | точный № сертификата, два проекта, stale index/history, degraded lexical |
 | 5 | A-06/A-07/B-07 | закупка 300 м, confirmed АБК 239.9 м, КПП отдельно, warning/strict crews, unknown lot remainder |
 | 6 | A-10/A-11/A-12/B-03/B-04/B-10, AOSR-01–08 | 100+139.9 allocations; excess; race commits; fault before/after COMMIT; templates и оба layout АОСР |
@@ -39,7 +39,7 @@ Synthetic corpus использует фиктивные имена и стаб�
 Пустой пункт 4 и unresolved references остаются отдельными findings.
 
 Этапы закрываются наблюдаемым поведением, соответствующими unit/integration/
-contract/E2E и отчётом. Этапы 0–1 подтверждены ранее; локальная приёмка этапа 2
-закрывает A-02/A-03/A-16 и UC-01 на синтетических fixtures. GitHub Actions Ubuntu/Windows
-run `39391933600` прошёл; ручной Windows/UI smoke остаётся перед поставкой. A/UC/UM/AOSR
-последующих этапов остаются планом.
+contract/E2E и отчётом. Этапы 0–1 подтверждены ранее; прежняя локальная приёмка
+табличного среза B02 закрыла A-02/A-03/A-16. GitHub Actions Ubuntu/Windows run
+`39391933600` прошёл. A-17 и полный UC-01 редакции 1.5 требуют новой реализации
+и проверки; A-18/A-19 и UC-09 ожидают этапа 3. Ручной Windows/UI smoke остаётся.

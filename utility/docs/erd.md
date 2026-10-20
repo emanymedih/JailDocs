@@ -37,11 +37,15 @@ Project имеет Zone/ZoneAlias, Crew, Material; Discipline и Unit общие
 ProjectDiscipline задаёт разрешённые разделы. Crew.allowed_zone_id проверяется
 составным FK вместе с project_id. MaterialAlias привязан к Material.
 ProcurementDocument имеет один ImportComponent и много ProcurementItem.
-ProcurementItem имеет много MaterialMatchCandidate и один confirmed material_id.
+ProcurementItem имеет много MaterialMatchCandidate, одну ProjectMaterialPosition
+с устойчивым ID и при проверенном сопоставлении общий material_id. Позиция
+создаётся при разборе строки и сохраняет её источник; миграция прежних строк
+создаёт записи с теми же project/source связями и без потери подтверждённого match.
 SupplyLot может ссылаться на исходную строку закупки; номер партии не уникален.
 
 QualityDocument ссылается на ImportComponent. blob_id в нём и ProcurementDocument
-вычисляется по component. MaterialQualityLink связывает материал и документ
+вычисляется по component. PositionQualityLink связывает конкретную позицию реестра
+с документом качества и evidence. MaterialQualityLink связывает материал и документ
 качества со scope series/batch/system/other. BatchQualityLink связывает партию
 и документ качества. Confirmed требует ReviewEvent/evidence; статус validity
 вычисляется для выбранной даты и не меняет статус связи.
