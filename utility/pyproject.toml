@@ -1,13 +1,16 @@
 [project]
 name = "jaildocs-utility"
 version = "0.0.0"
-description = "Local as-built documentation utility — stage 0 contracts"
+description = "Local as-built documentation utility — stage 1 local intake"
 requires-python = ">=3.12,<3.13"
 dependencies = [
   "fastapi==0.150.0",
   "pydantic==2.14.1",
   "uvicorn==0.54.0",
   "mcp==1.30.0",
+  "sqlalchemy==2.0.48",
+  "alembic==1.18.4",
+  "python-multipart==0.0.30",
 ]
 
 [dependency-groups]

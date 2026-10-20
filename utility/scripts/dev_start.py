@@ -1,4 +1,4 @@
-"""Launch the stage 0 contract preview only on loopback."""
+"""Launch the local stage 1 API and built UI on loopback."""
 
 import os
 import subprocess

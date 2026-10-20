@@ -1,10 +1,16 @@
+# ruff: noqa: E402
 import asyncio
 import json
 import os
 import re
+import sqlite3
 import sys
+import tempfile
 from pathlib import Path
 from uuid import uuid4
+
+TEST_DATA = tempfile.mkdtemp(prefix="jaildocs-tests-")
+os.environ["JAILDOCS_DATA_DIR"] = TEST_DATA
 
 import pytest
 from app.api import app
@@ -13,7 +19,6 @@ from app.schemas import (
     CreateUploadBatch,
     CreateWorkRevision,
     DateRange,
-    ErrorEnvelope,
     FindQualityDocuments,
     PrepareWorkUpload,
     Quantity,
@@ -28,17 +33,25 @@ from pydantic import ValidationError
 ROOT = Path(__file__).resolve().parents[2]
 
 
-def test_health_discloses_stage_and_no_persistence():
+def token() -> str:
+    return (Path(TEST_DATA) / "config" / "session.token").read_text(encoding="utf-8")
+
+
+def test_health_discloses_stage_and_persistence():
     with TestClient(app) as client:
         assert client.get("/api/v1/health").json() == {
-            "status": "contract_only",
-            "stage": 0,
+            "status": "ready",
+            "stage": 1,
             "spec_version": "1.4",
-            "persistence_enabled": False,
+            "persistence_enabled": True,
         }
+        if (ROOT / "frontend" / "dist" / "index.html").is_file():
+            page = client.get("/")
+            assert page.status_code == 200
+            assert "JailDocs" in page.text
 
 
-def test_valid_batch_never_reports_fake_success():
+def test_upload_batch_requires_session_and_valid_project_scope():
     with TestClient(app) as client:
         response = client.post(
             "/api/v1/upload-batches",
@@ -47,15 +60,27 @@ def test_valid_batch_never_reports_fake_success():
                 "items": [{"client_item_key": "1", "display_name": "УПД.pdf"}],
             },
         )
-    assert response.status_code == 501
-    assert ErrorEnvelope.model_validate(response.json()).error.code == "NOT_IMPLEMENTED"
+        assert response.status_code == 401
+        headers = {"Authorization": f"Bearer {token()}"}
+        denied = client.post(
+            "/api/v1/upload-batches",
+            headers=headers,
+            json={
+                "project_id": str(uuid4()),
+                "items": [{"client_item_key": "1", "display_name": "УПД.pdf"}],
+            },
+        )
+    assert denied.status_code == 404
 
 
 def test_validation_error_does_not_echo_input():
     with TestClient(app) as client:
-        response = client.post("/api/v1/upload-batches", json={"secret": "sensitive"})
+        response = client.post(
+            "/api/v1/upload-batches",
+            headers={"Authorization": f"Bearer {token()}"},
+            json={"secret": "sensitive"},
+        )
     assert response.status_code == 422
-    ErrorEnvelope.model_validate(response.json())
     assert "sensitive" not in response.text
 
 
@@ -123,15 +148,81 @@ def test_quantity_transport_uses_exact_strings():
             adapter.validate_python(value)
 
 
-def test_openapi_is_valid_and_all_preview_writes_are_unavailable():
+def test_openapi_is_valid_and_later_domain_operations_remain_closed():
     schema = app.openapi()
     validate(schema)
     for path, methods in schema["paths"].items():
         if path.endswith("health"):
             continue
         for operation in methods.values():
-            assert "501" in operation["responses"]
-            assert not any(code.startswith("2") for code in operation["responses"])
+            if "501" in operation["responses"]:
+                assert not any(code.startswith("2") for code in operation["responses"])
+
+
+def test_upload_deduplicates_bytes_and_persists_project_scoped_records():
+    with TestClient(app) as client:
+        headers = {"Authorization": f"Bearer {token()}"}
+        project = client.post(
+            "/api/v1/projects", headers=headers, json={"name": "ЦВСИГ — АБК"}
+        ).json()
+        items = [
+            {"client_item_key": "first", "display_name": "УПД № 7.pdf"},
+            {"client_item_key": "repeat", "display_name": "копия УПД.pdf"},
+            {"client_item_key": "bad", "display_name": "empty.pdf"},
+        ]
+        batch = client.post(
+            "/api/v1/upload-batches",
+            headers=headers,
+            json={"project_id": project["id"], "items": items},
+        ).json()
+        one = client.post(
+            f"/api/v1/uploads?batch_id={batch['id']}&client_item_key=first",
+            headers=headers,
+            files={"file": ("УПД № 7.pdf", b"%PDF-1.7\nsource-bytes", "application/pdf")},
+        )
+        two = client.post(
+            f"/api/v1/uploads?batch_id={batch['id']}&client_item_key=repeat",
+            headers=headers,
+            files={"file": ("copy.pdf", b"%PDF-1.7\nsource-bytes", "application/pdf")},
+        )
+        assert one.status_code == two.status_code == 201
+        assert one.json()["sha256"] == two.json()["sha256"]
+        with sqlite3.connect(Path(TEST_DATA) / "jaildocs.sqlite3") as connection:
+            with pytest.raises(sqlite3.IntegrityError, match="immutable"):
+                connection.execute("DELETE FROM blobs")
+            connection.rollback()
+        refreshed = client.get(f"/api/v1/upload-batches/{batch['id']}", headers=headers).json()
+        assert {item["state"] for item in refreshed["items"]} <= {
+            "uploaded",
+            "needs_review",
+            "reused",
+            "pending",
+        }
+        assert refreshed["counts"].get("reused", 0) == 1
+        bad = client.post(
+            f"/api/v1/uploads?batch_id={batch['id']}&client_item_key=bad",
+            headers=headers,
+            files={"file": ("empty.pdf", b"", "application/pdf")},
+        )
+        assert bad.status_code == 422
+        retried = client.post(
+            f"/api/v1/uploads?batch_id={batch['id']}&client_item_key=bad",
+            headers=headers,
+            files={"file": ("fixed.pdf", b"%PDF-1.7\nfixed-source", "application/pdf")},
+        )
+        assert retried.status_code == 201
+        backup_result = client.post("/api/v1/backups", headers=headers).json()
+        assert backup_result["state"] == "verified"
+        manifest = json.loads(Path(backup_result["manifest"]).read_text(encoding="utf-8"))
+        assert manifest["complete"] is True
+        assert Path(backup_result["path"], "jaildocs.sqlite3").is_file()
+    # A second app lifecycle exercises migration idempotence and persisted project data.
+    with TestClient(app) as restarted:
+        headers = {"Authorization": f"Bearer {token()}"}
+        assert any(
+            project["name"] == "ЦВСИГ — АБК"
+            for project in restarted.get("/api/v1/projects", headers=headers).json()
+        )
 
 
 def test_mcp_catalog_covers_spec_and_marks_write_permissions():

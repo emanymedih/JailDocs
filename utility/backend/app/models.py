@@ -1,0 +1,273 @@
+"""Stage 1 persistence models. Source bytes and audit events are append-only."""
+
+from datetime import UTC, datetime
+from uuid import uuid4
+
+from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from app.db import Base
+
+
+def uid() -> str:
+    return str(uuid4())
+
+
+def now_utc() -> datetime:
+    return datetime.now(UTC)
+
+
+class Project(Base):
+    __tablename__ = "projects"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    name: Mapped[str] = mapped_column(String(240), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc)
+    zones: Mapped[list["Zone"]] = relationship(
+        back_populates="project", cascade="all, delete-orphan"
+    )
+
+
+class Zone(Base):
+    __tablename__ = "zones"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    project_id: Mapped[str] = mapped_column(
+        ForeignKey("projects.id", ondelete="CASCADE"), index=True
+    )
+    name: Mapped[str] = mapped_column(String(240), nullable=False)
+    project: Mapped[Project] = relationship(back_populates="zones")
+    __table_args__ = (UniqueConstraint("project_id", "name"),)
+
+
+class ZoneAlias(Base):
+    __tablename__ = "zone_aliases"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    zone_id: Mapped[str] = mapped_column(ForeignKey("zones.id", ondelete="CASCADE"), index=True)
+    alias: Mapped[str] = mapped_column(String(240), nullable=False)
+    __table_args__ = (UniqueConstraint("zone_id", "alias"),)
+
+
+class Discipline(Base):
+    __tablename__ = "disciplines"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    code: Mapped[str] = mapped_column(String(80), unique=True, nullable=False)
+    name: Mapped[str] = mapped_column(String(240), nullable=False)
+
+
+class ProjectDiscipline(Base):
+    __tablename__ = "project_disciplines"
+    project_id: Mapped[str] = mapped_column(
+        ForeignKey("projects.id", ondelete="CASCADE"), primary_key=True
+    )
+    discipline_id: Mapped[str] = mapped_column(
+        ForeignKey("disciplines.id", ondelete="RESTRICT"), primary_key=True
+    )
+
+
+class Crew(Base):
+    __tablename__ = "crews"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    project_id: Mapped[str] = mapped_column(
+        ForeignKey("projects.id", ondelete="CASCADE"), index=True
+    )
+    name: Mapped[str] = mapped_column(String(240), nullable=False)
+
+
+class Unit(Base):
+    __tablename__ = "units"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    code: Mapped[str] = mapped_column(String(80), unique=True, nullable=False)
+    name: Mapped[str] = mapped_column(String(240), nullable=False)
+
+
+class Material(Base):
+    __tablename__ = "materials"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    project_id: Mapped[str] = mapped_column(
+        ForeignKey("projects.id", ondelete="CASCADE"), index=True
+    )
+    name: Mapped[str] = mapped_column(String(500), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc)
+
+
+class MaterialAlias(Base):
+    __tablename__ = "material_aliases"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    material_id: Mapped[str] = mapped_column(
+        ForeignKey("materials.id", ondelete="CASCADE"), index=True
+    )
+    alias: Mapped[str] = mapped_column(String(500), nullable=False)
+    __table_args__ = (UniqueConstraint("material_id", "alias"),)
+
+
+class Actor(Base):
+    __tablename__ = "actors"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    display_name: Mapped[str] = mapped_column(String(240), nullable=False)
+
+
+class ProjectAccess(Base):
+    __tablename__ = "project_access"
+    actor_id: Mapped[str] = mapped_column(
+        ForeignKey("actors.id", ondelete="CASCADE"), primary_key=True
+    )
+    project_id: Mapped[str] = mapped_column(
+        ForeignKey("projects.id", ondelete="CASCADE"), primary_key=True
+    )
+    role: Mapped[str] = mapped_column(String(32), nullable=False, default="owner_ui")
+
+
+class Blob(Base):
+    __tablename__ = "blobs"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    sha256: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    size_bytes: Mapped[int] = mapped_column(Integer, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc)
+
+
+class UploadBatch(Base):
+    __tablename__ = "upload_batches"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    project_id: Mapped[str] = mapped_column(
+        ForeignKey("projects.id", ondelete="RESTRICT"), index=True
+    )
+    actor_id: Mapped[str] = mapped_column(ForeignKey("actors.id", ondelete="RESTRICT"))
+    default_zone_id: Mapped[str | None] = mapped_column(ForeignKey("zones.id", ondelete="SET NULL"))
+    default_discipline_id: Mapped[str | None] = mapped_column(
+        ForeignKey("disciplines.id", ondelete="SET NULL")
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc)
+    items: Mapped[list["UploadBatchItem"]] = relationship(
+        back_populates="batch", cascade="all, delete-orphan"
+    )
+
+
+class UploadBatchItem(Base):
+    __tablename__ = "upload_batch_items"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    batch_id: Mapped[str] = mapped_column(
+        ForeignKey("upload_batches.id", ondelete="CASCADE"), index=True
+    )
+    client_item_key: Mapped[str] = mapped_column(String(240), nullable=False)
+    display_name: Mapped[str] = mapped_column(String(500), nullable=False)
+    state: Mapped[str] = mapped_column(String(32), nullable=False, default="pending")
+    upload_event_id: Mapped[str | None] = mapped_column(
+        ForeignKey("upload_events.id", ondelete="RESTRICT")
+    )
+    error_code: Mapped[str | None] = mapped_column(String(80))
+    error_message: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc)
+    batch: Mapped[UploadBatch] = relationship(back_populates="items")
+    __table_args__ = (UniqueConstraint("batch_id", "client_item_key"),)
+
+
+class UploadEvent(Base):
+    __tablename__ = "upload_events"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    project_id: Mapped[str] = mapped_column(
+        ForeignKey("projects.id", ondelete="RESTRICT"), index=True
+    )
+    blob_id: Mapped[str] = mapped_column(ForeignKey("blobs.id", ondelete="RESTRICT"))
+    actor_id: Mapped[str] = mapped_column(ForeignKey("actors.id", ondelete="RESTRICT"))
+    display_name: Mapped[str] = mapped_column(String(500), nullable=False)
+    media_type: Mapped[str] = mapped_column(String(200), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc)
+
+
+class ImportComponent(Base):
+    __tablename__ = "import_components"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    upload_event_id: Mapped[str] = mapped_column(
+        ForeignKey("upload_events.id", ondelete="RESTRICT"), index=True
+    )
+    project_id: Mapped[str] = mapped_column(
+        ForeignKey("projects.id", ondelete="RESTRICT"), index=True
+    )
+    kind: Mapped[str] = mapped_column(String(40), nullable=False, default="unknown")
+    state: Mapped[str] = mapped_column(String(40), nullable=False, default="needs_review")
+
+
+class Job(Base):
+    __tablename__ = "jobs"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    project_id: Mapped[str] = mapped_column(
+        ForeignKey("projects.id", ondelete="RESTRICT"), index=True
+    )
+    upload_event_id: Mapped[str] = mapped_column(
+        ForeignKey("upload_events.id", ondelete="RESTRICT")
+    )
+    kind: Mapped[str] = mapped_column(String(80), nullable=False)
+    state: Mapped[str] = mapped_column(String(32), nullable=False, default="queued", index=True)
+    attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    lease_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    error_code: Mapped[str | None] = mapped_column(String(80))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=now_utc, onupdate=now_utc
+    )
+
+
+class ExtractionRun(Base):
+    __tablename__ = "extraction_runs"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    job_id: Mapped[str] = mapped_column(ForeignKey("jobs.id", ondelete="RESTRICT"), index=True)
+    state: Mapped[str] = mapped_column(String(32), nullable=False)
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class FieldObservation(Base):
+    __tablename__ = "field_observations"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    project_id: Mapped[str] = mapped_column(
+        ForeignKey("projects.id", ondelete="RESTRICT"), index=True
+    )
+    upload_event_id: Mapped[str] = mapped_column(
+        ForeignKey("upload_events.id", ondelete="RESTRICT")
+    )
+    field_path: Mapped[str] = mapped_column(String(240), nullable=False)
+    raw_value: Mapped[str] = mapped_column(Text, nullable=False)
+    status: Mapped[str] = mapped_column(String(32), nullable=False, default="candidate")
+
+
+class Staging(Base):
+    __tablename__ = "staging"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    project_id: Mapped[str] = mapped_column(
+        ForeignKey("projects.id", ondelete="RESTRICT"), index=True
+    )
+    upload_event_id: Mapped[str] = mapped_column(
+        ForeignKey("upload_events.id", ondelete="RESTRICT")
+    )
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    state: Mapped[str] = mapped_column(String(32), nullable=False, default="needs_review")
+
+
+class ReviewEvent(Base):
+    __tablename__ = "review_events"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    project_id: Mapped[str] = mapped_column(
+        ForeignKey("projects.id", ondelete="RESTRICT"), index=True
+    )
+    staging_id: Mapped[str] = mapped_column(ForeignKey("staging.id", ondelete="RESTRICT"))
+    actor_id: Mapped[str] = mapped_column(ForeignKey("actors.id", ondelete="RESTRICT"))
+    action: Mapped[str] = mapped_column(String(80), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc)
+
+
+class IdempotencyRecord(Base):
+    __tablename__ = "idempotency_records"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    actor_id: Mapped[str] = mapped_column(ForeignKey("actors.id", ondelete="RESTRICT"))
+    operation: Mapped[str] = mapped_column(String(100), nullable=False)
+    key: Mapped[str] = mapped_column(String(240), nullable=False)
+    request_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    result_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    __table_args__ = (UniqueConstraint("actor_id", "operation", "key"),)
+
+
+class OutboxEvent(Base):
+    __tablename__ = "outbox_events"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    job_id: Mapped[str] = mapped_column(ForeignKey("jobs.id", ondelete="RESTRICT"), unique=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc)
+    delivered: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)

@@ -1,12 +1,16 @@
-# План миграций
+# Миграции и план схемы
 
-Этап 0 не создаёт производственную БД. Реальные Alembic revisions добавляются
-по блокам и проверяются на пустой БД и предыдущей поддерживаемой версии.
+Alembic revision `5d8006aba9f9` реализует основу B01: Project/Zone/Alias,
+Discipline/ProjectDiscipline, Crew, Unit, Material/Alias, Actor/ProjectAccess,
+Blob, UploadEvent, Batch/Item, ImportComponent, Job, ExtractionRun,
+FieldObservation, Staging, ReviewEvent, IdempotencyRecord и OutboxEvent.
+Миграция запускается при старте приложения и проверена на пустой БД и повторном
+старте. SQLite WAL, foreign_keys, synchronous=FULL и busy_timeout задаются на
+соединениях. Структуры, не требуемые для intake, добавляются по плану ниже.
 
 | Revision | Этап | Содержимое |
 | --- | --- | --- |
-| 0001_foundation | 1 | Project, Zone/Alias, Discipline/ProjectDiscipline, Crew, Unit, Material/Alias, Actor/Principal |
-| 0002_ingestion | 1 | Blob, UploadEvent, Batch/Item, Component, Job, ExtractionRun, Observation, Staging, ReviewEvent, IdempotencyRecord, outbox |
+| 0001 foundation and intake (`5d8006aba9f9`) | 1 | Реализовано: базовые каталоги, ProjectAccess, Blob, загрузки, provenance, очередь, staging, review audit, idempotency и outbox. SQLite triggers запрещают UPDATE/DELETE Blob и UploadEvent. |
 | 0003_procurement | 2 | ProcurementDoc/Item, MatchCandidate, provenance indexes |
 | 0004_quality_design | 3 | SupplyLot, QualityDoc, material/batch links, DesignDoc/Revision |
 | 0005_search | 4 | Chunk, SourceBinding, generations, FTS5; vector storage rebuildable |
@@ -17,8 +21,9 @@
 Перед upgrade production: остановить writer/worker, выполнить проверенную полную
 резервную копию, применить migration, integrity/FK/hash проверки. Никакого изменения
 app_data вручную. Downgrade с потерей данных заменяется восстановлением отдельного
-каталога из backup. До этапа 1 сформировать SQLAlchemy metadata и Alembic autogenerate;
-CHECK, composed FK, triggers, indexes и FTS reviewing обязательны вручную.
+каталога из backup. Для будущих этапов SQLAlchemy metadata и новые Alembic
+revisions сверяются с текущей схемой; CHECK, composed FK, triggers, indexes и
+FTS reviewed вручную.
 
 Idempotency уникальна по principal/operation/key, request_hash неизменяем.
 UUID связывают восстановленные сущности без смены ID. Миграция ключей/статусов

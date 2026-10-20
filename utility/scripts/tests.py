@@ -1,4 +1,4 @@
-"""One cross-platform command for all checks applicable to stage 0."""
+"""One cross-platform command for all checks applicable to stage 1."""
 
 import subprocess
 import sys
@@ -16,4 +16,16 @@ for command in commands:
     result = subprocess.run(command, cwd=root, check=False)
     if result.returncode:
         raise SystemExit(result.returncode)
-print("All stage 0 checks passed. Domain acceptance and Windows smoke are pending.")
+frontend = root / "frontend"
+if (frontend / "node_modules" / ".bin" / "tsc").exists():
+    for command in (["npm", "run", "typecheck"], ["npm", "run", "build"]):
+        print("Running:", " ".join(command), flush=True)
+        result = subprocess.run(command, cwd=frontend, check=False)
+        if result.returncode:
+            raise SystemExit(result.returncode)
+else:
+    print("Frontend checks skipped: run npm ci in frontend to enable them.")
+print(
+    "Stage 1 checks passed. Semantic extraction, Windows smoke, and later domain "
+    "stages remain pending."
+)

@@ -1,14 +1,14 @@
 # REST API
 
 База `/api/v1`; UUID, UTC datetime, ISO date, decimal строки и error envelope.
-Снимок `contracts/openapi.json` описывает запускаемый stage-0 preview, где
-доменные операции возвращают 501. Производственные success responses вводятся
-в этапе каждого блока. Полный маршрутный каталог — SPEC.md §§21–22 и 37.
+OpenAPI snapshot соответствует stage-1 локальному API. Только intake и project
+routes выполняют реальные операции; предметные операции последующих этапов
+закрыты и возвращают 501. Полный маршрутный каталог — SPEC.md §§21–22 и 37.
 
 | Этап | Маршруты и контракты |
 | --- | --- |
-| 0 | GET health; preview upload-batches, ingest/auto, staging/commit, search, completeness, upload-ticket/revisions |
-| 1 | GET/POST projects/zones/crews/disciplines/materials; POST uploads, upload-batches, ingest/auto; GET batch/jobs/staging/blob/source preview |
+| 0 | Контрактный каркас и MCP stdio |
+| 1 | GET health/session/projects/batches/jobs; POST projects/batches/uploads/ingest/auto/backups |
 | 2 | procurement/rows/match/material CRUD и review; staging commit с accepted observations |
 | 3 | quality-documents/quality-links/batch-quality-links, supply-lots, design-documents/revisions/set-current |
 | 4 | POST search; lexical и optional vector generation |
@@ -33,23 +33,27 @@ UploadBatchItem.client_item_key относится только к позици�
 ]}
 ```
 
-Production 201 вернёт batch_id и item IDs. POST uploads принимает bytes multipart,
-project_id, batch_id, client_item_key, purpose и optional target_id. Ответ содержит
-upload_id/blob_id/hash/reused; POST ingest/auto возвращает 202 job_id.
-GET batch возвращает состояния, jobs, review status и ошибки каждой позиции.
-Domain import успех возвращает реальные IDs; unsupported сохраняет source/staging.
+POST projects создаёт локальный проект; POST upload-batches создаёт до 100
+позиций в проекте. POST uploads принимает multipart bytes, batch_id и
+client_item_key; project scope вычисляется по пакету и проверяется сервером.
+Размер ограничен 100 MiB. Ответ содержит upload_id/blob_id/hash/reused.
+GET batch возвращает состояние и отдельную ошибку каждой позиции. Запись файла,
+UploadEvent, ImportComponent, Job, OutboxEvent и Staging фиксируются как один
+доменный пакет после проверки SHA-256. Worker завершает intake в needs_review.
+Классификатор и извлечение полей будут подключены в этапах 2–3.
 
-Agent credentials и Owner UI credentials различаются. Stage 1 добавит middleware
-token/Host/Origin и ACL; stage-0 preview предназначен для loopback и не имеет данных.
+В stage 1 API привязан к loopback, проверяет Host, локальный bearer token,
+Origin и ProjectAccess. Первый token создаётся в app_data/config/session.token;
+проектный доступ проверяется на каждом чтении и изменении.
 Инпуты подтверждения не принимают actor_id/confirmed_by. При проверке DTO extra
 fields запрещены. Validation error соответствует тому же envelope и не отражает
 введённое содержимое. Неподдержанные бизнес-операции не возвращают пустой success.
 
 При путевом workdoc_id значение в body должно совпадать с path; проверка
-AUTH/project/expected versions обязательна перед storage mutations. Stage 0
-только валидирует форму входа и возвращает 501, поэтому ничего не коммитит.
+AUTH/project/expected versions обязательна перед storage mutations. Эти маршруты
+возвращают 501 до реализации соответствующих предметных сервисов.
 
 Ошибка: `{error:{code,message,field_path,entity_id,retryable,details},request_id}`.
 Коды SPEC §22 сохраняются; дополнения: PROJECT_REQUIRED, VALIDATION_ERROR,
 NOT_IMPLEMENTED. 403 обозначает отсутствие права, 404 скрывает чужую сущность.
-Production ответы 401/403/409 и транспорт multipart проверяются на этапе 1.
+Ответы 401/403/404/409 и multipart проверяются тестами этапа 1.

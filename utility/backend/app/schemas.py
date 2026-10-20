@@ -153,7 +153,7 @@ class CreateUploadBatch(Contract):
     project_id: UUID
     default_zone_id: UUID | None = None
     default_discipline_id: UUID | None = None
-    items: Annotated[list[BatchItemInput], Field(min_length=1)]
+    items: Annotated[list[BatchItemInput], Field(min_length=1, max_length=100)]
 
     @model_validator(mode="after")
     def unique_items(self) -> Self:
@@ -161,6 +161,10 @@ class CreateUploadBatch(Contract):
         if len(keys) != len(set(keys)):
             raise ValueError("client_item_key must be unique in a batch")
         return self
+
+
+class CreateProject(Contract):
+    name: Text
 
 
 class IngestAuto(Contract):

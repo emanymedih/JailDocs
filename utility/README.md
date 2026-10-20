@@ -1,56 +1,49 @@
-# Утилита ИД JailDocs
+# JailDocs — утилита исполнительной документации
 
-Этап 0 подготовлен по [ТЗ редакции 1.4](SPEC.md). Доступны технический дизайн,
-проверяемые DTO, OpenAPI preview и MCP stdio stub. Операции с документами пока
-возвращают `NOT_IMPLEMENTED`. Запись пользовательских файлов и БД отключена.
+Реализована основа этапа 1 по [ТЗ 1.4](SPEC.md): локальная SQLite-база с Alembic,
+проектный доступ, пакетная загрузка смешанных файлов, неизменяемое hash-хранилище,
+очередь intake, статусы пакета и локальный интерфейс. Предметное извлечение,
+закупки, качество и подтверждение сведений появятся в следующих этапах.
+Архив репозитория не импортируется автоматически.
 
 ## Запуск
 
-Нужны Python 3.12 и uv. Из папки `utility`:
+Нужны Python 3.12, uv, Node.js и npm. В `utility` выполните:
 
 ```bash
 uv sync --locked
+cd frontend
+npm ci
+npm run build
+cd ..
 uv run python scripts/dev_start.py
 ```
 
-Открыть `http://127.0.0.1:8000/docs`. `/api/v1/health` показывает `stage: 0`.
-Это локальный просмотр контрактов. Авторизация и рабочий интерфейс загрузки
-входят в этап 1. Архив родительского репозитория автоматически не импортируется.
+Откройте `http://127.0.0.1:8000`. При первом старте приложение создаёт
+`app_data/config/session.token`; вставьте его в поле локальной сессии. База,
+оригиналы, backup и token находятся в `app_data` вне git. Путь можно изменить
+переменной `JAILDOCS_DATA_DIR`. API слушает только loopback и проверяет Host,
+Origin, session token и доступ к проекту.
 
-```powershell
-.\scripts\tests.ps1
-.\scripts\dev_start.ps1
-```
+Для разработки UI запустите backend, затем в `frontend` выполните `npm run dev`.
+Проверки запускаются командами `uv run python scripts/tests.py` и
+`npm run typecheck && npm run build`. В PowerShell доступны `scripts/tests.ps1`
+и `scripts/dev_start.ps1`.
 
-```bash
-uv run python scripts/tests.py
-PYTHONPATH=backend uv run python -m app.mcp_server
-```
+Смешанные пакеты содержат до 100 позиций; размер файла ограничен 100 МиБ.
+Оригинал сохраняется без изменения байтов, SHA-256 используется для дедупликации.
+Ошибки отдельных файлов не отменяют сохранённые позиции; ошибочную позицию можно
+повторить. На этапе 1 очередь фиксирует источник и ставит документ на проверку.
+Парсинг содержимого пока не заявлен.
 
-MCP использует stdio. В stdout разрешены только сообщения протокола. Все 14
-инструментов и три resource templates доступны для проверки клиентом;
-доменные вызовы возвращают MCP `isError=true` с `NOT_IMPLEMENTED`.
-Подключение к реальным данным и права агента появятся на последующих этапах.
+## Контракты и ограничения
 
-## Что читать
+`contracts/openapi.json` и `contracts/mcp-tools.json` обновляются командой
+`uv run python scripts/export_contracts.py`. MCP stdio-каркас пока не имеет
+предметных операций. Поиск, закупки, качество, OCR, рабочие документы и экспорт
+реализуются на следующих этапах.
 
-- [Архитектура и границы](docs/architecture.md).
-- [Модель данных и ограничения](docs/erd.md).
-- [REST и контракты](docs/api.md), [MCP и права](docs/mcp.md).
-- [Состояния и транзакции](docs/states.md).
-- [Решения C и вопросы D](docs/decisions/README.md).
-- [План миграций](docs/migrations.md), [fixtures и приёмка](docs/acceptance.md).
-- [Отчёт этапа 0](docs/stages/00.md).
-
-`contracts/openapi.json` и `contracts/mcp-tools.json` воспроизводятся командой
-`uv run python scripts/export_contracts.py`. Проверка снимков входит в tests.
-Используется официальный SDK `mcp==1.30.0`, API ветки 1.x, закреплённый smoke-test;
-переход на SDK 2.x потребует отдельной проверки контракта.
-
-## Следующий этап
-
-По §2 и §26 ТЗ технический дизайн проходит review перед реализацией B01.
-Этап 1 добавит SQLite/Alembic, хранение оригиналов, пакет загрузки, очередь,
-происхождение полей, review, backup smoke и React-интерфейс UM-01.
-Папки `frontend`, `backend/migrations`, `fixtures/synthetic` содержат задания
-для этого этапа. Производственный `app_data` будет расположен вне git.
+- [Архитектура](docs/architecture.md), [модель данных](docs/erd.md).
+- [REST API](docs/api.md), [MCP-контракты](docs/mcp.md).
+- [Состояния](docs/states.md), [миграции](docs/migrations.md).
+- [Приёмка](docs/acceptance.md), [отчёт этапа 1](docs/stages/01.md).
