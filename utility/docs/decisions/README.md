@@ -1,0 +1,37 @@
+# Технические решения и локальные вопросы
+
+Технический дизайн этапа 0 имеет статус review_pending. Запрос начать разработку
+и публиковать этапы разрешает подготовку этого результата. Ответы на D01/D05–D09
+пока отсутствуют; UM-01 выбран пользователем отдельно. Реализация B01 следует
+после review дизайна по §2 ТЗ.
+
+| ID | Выбор | Следствие |
+| --- | --- | --- |
+| C01 | Immutable Blob, один current pointer, cache отдельно | Atomic bytes и короткий DB commit; rollback N+1 |
+| C02 | DesignDocument/DesignRevision и pinned revision | Новая РД вызывает review, история оснований сохраняется |
+| C03 | Typed links, project FKs, lot use и allocation | Cross-project и чужие партии блокируются |
+| C04 | Python/FastAPI/Pydantic/SQLAlchemy/Alembic/SQLite, ReactTS, SDK MCP | Текущие версии закреплены; библиотеки этапов 1+ добавляются по smoke-test |
+| C05 | Frozen WorkContext на ревизию | Источники и allocations меняются новым draft/commit |
+| C06 | SQLite persisted jobs/outbox, at-least-once | Идемпотентные apply, lease/retry, restart tests |
+| C07 | Raw exact, normalized exact, затем FTS/vector fusion | Semantic match сохраняет статус candidate |
+| C08 | Локальные parsers, Tesseract rus+eng, pypdfium2 processes | Cloud off, PyMuPDF по D09 |
+| C09 | SDK mcp 1.30.0 API 1.x для текущего stub | v2 требует миграционного review; реальный stdio тест закрепляет совместимость выбранной версии |
+| C10 | Количества сравниваются внутри материала/единицы | №8 имеет три material facts; №7 result quantity не преобразует трубу; №9 count проходок unknown |
+| C11 | Project необязателен в некоторых MCP DTO только при configured session scope | Без scope PROJECT_REQUIRED; ID-only lookup проверяет project ACL |
+
+C01–C08 следуют ТЗ; C09–C11 уточняют исполнение и требуют технического review.
+API stub никогда не объявляет данные confirmed или импортированными.
+
+| Вопрос | Baseline | Заблокированный участок | Когда нужен ответ |
+| --- | --- | --- | --- |
+| D01 Генерация АОСР | Внешний редактор и профиль | Встроенный генератор | Перед включением генератора |
+| D05 Cloud/MCP scope | Cloud off; stub без данных | Реальная отправка данных провайдеру/хосту | Перед первым подключением к проектным данным |
+| D06 Crew policy | warning+reason в fixtures, strict как настройка | Политика рабочего проекта | Этап 5 перед применением |
+| D07 RuleSet и форма | Demo RuleSet, empty/missing явно | Оценка реального комплекта и выбор эталона печати | Этапы 6–7 |
+| D08 Corpus/стенд | Предложение Windows 11, 4 cores, 16 GB, SSD | Финальная приёмка p95/качества | До замеров этапа 4 и поставки |
+| D09 Поставка/лицензии | Исходники и локальные scripts | Installer/offline bundle/PyMuPDF | Этап 9 |
+
+Вопросы D сохраняются как pending с выбранным baseline. Поля будущей decision
+записи: id, state, chosen_value, rationale, actor_id, decided_at, affected_requirements.
+Дальнейшая разработка локального хранения, очередей и synthetic fixtures от этих
+ответов не зависит.

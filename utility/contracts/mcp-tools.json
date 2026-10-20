@@ -1,0 +1,3464 @@
+{
+  "tools": [
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
+      "description": "[NOT IMPLEMENTED; stage 3] Search reviewed material identities",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "limit": {
+            "default": 20,
+            "maximum": 100,
+            "minimum": 1,
+            "title": "Limit",
+            "type": "integer"
+          },
+          "project_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Project Id"
+          },
+          "query": {
+            "minLength": 1,
+            "title": "Query",
+            "type": "string"
+          }
+        },
+        "required": [
+          "query"
+        ],
+        "title": "SearchMaterials",
+        "type": "object"
+      },
+      "name": "search_materials",
+      "outputSchema": {
+        "$defs": {
+          "JsonValue": {},
+          "LinkResult": {
+            "additionalProperties": false,
+            "properties": {
+              "evidence": {
+                "items": {
+                  "$ref": "#/$defs/SourceRef"
+                },
+                "title": "Evidence",
+                "type": "array"
+              },
+              "id": {
+                "format": "uuid",
+                "title": "Id",
+                "type": "string"
+              },
+              "status": {
+                "enum": [
+                  "candidate",
+                  "confirmed",
+                  "rejected"
+                ],
+                "title": "Status",
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "status",
+              "evidence"
+            ],
+            "title": "LinkResult",
+            "type": "object"
+          },
+          "ResourceRef": {
+            "additionalProperties": false,
+            "properties": {
+              "display_name": {
+                "minLength": 1,
+                "title": "Display Name",
+                "type": "string"
+              },
+              "mime_type": {
+                "minLength": 1,
+                "title": "Mime Type",
+                "type": "string"
+              },
+              "sha256": {
+                "pattern": "^[a-f0-9]{64}$",
+                "title": "Sha256",
+                "type": "string"
+              },
+              "uri": {
+                "minLength": 1,
+                "title": "Uri",
+                "type": "string"
+              }
+            },
+            "required": [
+              "uri",
+              "mime_type",
+              "sha256",
+              "display_name"
+            ],
+            "title": "ResourceRef",
+            "type": "object"
+          },
+          "SourceRef": {
+            "additionalProperties": false,
+            "properties": {
+              "anchor": {
+                "additionalProperties": {
+                  "$ref": "#/$defs/JsonValue"
+                },
+                "title": "Anchor",
+                "type": "object"
+              },
+              "blob_id": {
+                "format": "uuid",
+                "title": "Blob Id",
+                "type": "string"
+              },
+              "observation_id": {
+                "format": "uuid",
+                "title": "Observation Id",
+                "type": "string"
+              }
+            },
+            "required": [
+              "observation_id",
+              "blob_id",
+              "anchor"
+            ],
+            "title": "SourceRef",
+            "type": "object"
+          }
+        },
+        "additionalProperties": false,
+        "properties": {
+          "cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Cursor"
+          },
+          "display_name": {
+            "minLength": 1,
+            "title": "Display Name",
+            "type": "string"
+          },
+          "entity_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Entity Id"
+          },
+          "entity_type": {
+            "minLength": 1,
+            "title": "Entity Type",
+            "type": "string"
+          },
+          "facts": {
+            "additionalProperties": {
+              "$ref": "#/$defs/JsonValue"
+            },
+            "title": "Facts",
+            "type": "object"
+          },
+          "files": {
+            "items": {
+              "$ref": "#/$defs/ResourceRef"
+            },
+            "title": "Files",
+            "type": "array"
+          },
+          "links": {
+            "items": {
+              "$ref": "#/$defs/LinkResult"
+            },
+            "title": "Links",
+            "type": "array"
+          },
+          "schema_version": {
+            "const": "1",
+            "default": "1",
+            "title": "Schema Version",
+            "type": "string"
+          },
+          "sources": {
+            "items": {
+              "$ref": "#/$defs/SourceRef"
+            },
+            "title": "Sources",
+            "type": "array"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Warnings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "entity_id",
+          "entity_type",
+          "display_name",
+          "facts",
+          "links",
+          "sources",
+          "files",
+          "warnings"
+        ],
+        "title": "MCPEnvelope",
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
+      "description": "[NOT IMPLEMENTED; stage 3] Read a scoped material card",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "material_id": {
+            "format": "uuid",
+            "title": "Material Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "material_id"
+        ],
+        "title": "GetMaterial",
+        "type": "object"
+      },
+      "name": "get_material",
+      "outputSchema": {
+        "$defs": {
+          "JsonValue": {},
+          "LinkResult": {
+            "additionalProperties": false,
+            "properties": {
+              "evidence": {
+                "items": {
+                  "$ref": "#/$defs/SourceRef"
+                },
+                "title": "Evidence",
+                "type": "array"
+              },
+              "id": {
+                "format": "uuid",
+                "title": "Id",
+                "type": "string"
+              },
+              "status": {
+                "enum": [
+                  "candidate",
+                  "confirmed",
+                  "rejected"
+                ],
+                "title": "Status",
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "status",
+              "evidence"
+            ],
+            "title": "LinkResult",
+            "type": "object"
+          },
+          "ResourceRef": {
+            "additionalProperties": false,
+            "properties": {
+              "display_name": {
+                "minLength": 1,
+                "title": "Display Name",
+                "type": "string"
+              },
+              "mime_type": {
+                "minLength": 1,
+                "title": "Mime Type",
+                "type": "string"
+              },
+              "sha256": {
+                "pattern": "^[a-f0-9]{64}$",
+                "title": "Sha256",
+                "type": "string"
+              },
+              "uri": {
+                "minLength": 1,
+                "title": "Uri",
+                "type": "string"
+              }
+            },
+            "required": [
+              "uri",
+              "mime_type",
+              "sha256",
+              "display_name"
+            ],
+            "title": "ResourceRef",
+            "type": "object"
+          },
+          "SourceRef": {
+            "additionalProperties": false,
+            "properties": {
+              "anchor": {
+                "additionalProperties": {
+                  "$ref": "#/$defs/JsonValue"
+                },
+                "title": "Anchor",
+                "type": "object"
+              },
+              "blob_id": {
+                "format": "uuid",
+                "title": "Blob Id",
+                "type": "string"
+              },
+              "observation_id": {
+                "format": "uuid",
+                "title": "Observation Id",
+                "type": "string"
+              }
+            },
+            "required": [
+              "observation_id",
+              "blob_id",
+              "anchor"
+            ],
+            "title": "SourceRef",
+            "type": "object"
+          }
+        },
+        "additionalProperties": false,
+        "properties": {
+          "cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Cursor"
+          },
+          "display_name": {
+            "minLength": 1,
+            "title": "Display Name",
+            "type": "string"
+          },
+          "entity_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Entity Id"
+          },
+          "entity_type": {
+            "minLength": 1,
+            "title": "Entity Type",
+            "type": "string"
+          },
+          "facts": {
+            "additionalProperties": {
+              "$ref": "#/$defs/JsonValue"
+            },
+            "title": "Facts",
+            "type": "object"
+          },
+          "files": {
+            "items": {
+              "$ref": "#/$defs/ResourceRef"
+            },
+            "title": "Files",
+            "type": "array"
+          },
+          "links": {
+            "items": {
+              "$ref": "#/$defs/LinkResult"
+            },
+            "title": "Links",
+            "type": "array"
+          },
+          "schema_version": {
+            "const": "1",
+            "default": "1",
+            "title": "Schema Version",
+            "type": "string"
+          },
+          "sources": {
+            "items": {
+              "$ref": "#/$defs/SourceRef"
+            },
+            "title": "Sources",
+            "type": "array"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Warnings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "entity_id",
+          "entity_type",
+          "display_name",
+          "facts",
+          "links",
+          "sources",
+          "files",
+          "warnings"
+        ],
+        "title": "MCPEnvelope",
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
+      "description": "[NOT IMPLEMENTED; stage 3] Find quality evidence",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "material_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Material Id"
+          },
+          "project_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Project Id"
+          },
+          "query": {
+            "anyOf": [
+              {
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Query"
+          }
+        },
+        "title": "FindQualityDocuments",
+        "type": "object"
+      },
+      "name": "find_quality_documents",
+      "outputSchema": {
+        "$defs": {
+          "JsonValue": {},
+          "LinkResult": {
+            "additionalProperties": false,
+            "properties": {
+              "evidence": {
+                "items": {
+                  "$ref": "#/$defs/SourceRef"
+                },
+                "title": "Evidence",
+                "type": "array"
+              },
+              "id": {
+                "format": "uuid",
+                "title": "Id",
+                "type": "string"
+              },
+              "status": {
+                "enum": [
+                  "candidate",
+                  "confirmed",
+                  "rejected"
+                ],
+                "title": "Status",
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "status",
+              "evidence"
+            ],
+            "title": "LinkResult",
+            "type": "object"
+          },
+          "ResourceRef": {
+            "additionalProperties": false,
+            "properties": {
+              "display_name": {
+                "minLength": 1,
+                "title": "Display Name",
+                "type": "string"
+              },
+              "mime_type": {
+                "minLength": 1,
+                "title": "Mime Type",
+                "type": "string"
+              },
+              "sha256": {
+                "pattern": "^[a-f0-9]{64}$",
+                "title": "Sha256",
+                "type": "string"
+              },
+              "uri": {
+                "minLength": 1,
+                "title": "Uri",
+                "type": "string"
+              }
+            },
+            "required": [
+              "uri",
+              "mime_type",
+              "sha256",
+              "display_name"
+            ],
+            "title": "ResourceRef",
+            "type": "object"
+          },
+          "SourceRef": {
+            "additionalProperties": false,
+            "properties": {
+              "anchor": {
+                "additionalProperties": {
+                  "$ref": "#/$defs/JsonValue"
+                },
+                "title": "Anchor",
+                "type": "object"
+              },
+              "blob_id": {
+                "format": "uuid",
+                "title": "Blob Id",
+                "type": "string"
+              },
+              "observation_id": {
+                "format": "uuid",
+                "title": "Observation Id",
+                "type": "string"
+              }
+            },
+            "required": [
+              "observation_id",
+              "blob_id",
+              "anchor"
+            ],
+            "title": "SourceRef",
+            "type": "object"
+          }
+        },
+        "additionalProperties": false,
+        "properties": {
+          "cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Cursor"
+          },
+          "display_name": {
+            "minLength": 1,
+            "title": "Display Name",
+            "type": "string"
+          },
+          "entity_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Entity Id"
+          },
+          "entity_type": {
+            "minLength": 1,
+            "title": "Entity Type",
+            "type": "string"
+          },
+          "facts": {
+            "additionalProperties": {
+              "$ref": "#/$defs/JsonValue"
+            },
+            "title": "Facts",
+            "type": "object"
+          },
+          "files": {
+            "items": {
+              "$ref": "#/$defs/ResourceRef"
+            },
+            "title": "Files",
+            "type": "array"
+          },
+          "links": {
+            "items": {
+              "$ref": "#/$defs/LinkResult"
+            },
+            "title": "Links",
+            "type": "array"
+          },
+          "schema_version": {
+            "const": "1",
+            "default": "1",
+            "title": "Schema Version",
+            "type": "string"
+          },
+          "sources": {
+            "items": {
+              "$ref": "#/$defs/SourceRef"
+            },
+            "title": "Sources",
+            "type": "array"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Warnings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "entity_id",
+          "entity_type",
+          "display_name",
+          "facts",
+          "links",
+          "sources",
+          "files",
+          "warnings"
+        ],
+        "title": "MCPEnvelope",
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
+      "description": "[NOT IMPLEMENTED; stage 3] Read quality document sources",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "document_id": {
+            "format": "uuid",
+            "title": "Document Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "document_id"
+        ],
+        "title": "GetQualityDocument",
+        "type": "object"
+      },
+      "name": "get_quality_document",
+      "outputSchema": {
+        "$defs": {
+          "JsonValue": {},
+          "LinkResult": {
+            "additionalProperties": false,
+            "properties": {
+              "evidence": {
+                "items": {
+                  "$ref": "#/$defs/SourceRef"
+                },
+                "title": "Evidence",
+                "type": "array"
+              },
+              "id": {
+                "format": "uuid",
+                "title": "Id",
+                "type": "string"
+              },
+              "status": {
+                "enum": [
+                  "candidate",
+                  "confirmed",
+                  "rejected"
+                ],
+                "title": "Status",
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "status",
+              "evidence"
+            ],
+            "title": "LinkResult",
+            "type": "object"
+          },
+          "ResourceRef": {
+            "additionalProperties": false,
+            "properties": {
+              "display_name": {
+                "minLength": 1,
+                "title": "Display Name",
+                "type": "string"
+              },
+              "mime_type": {
+                "minLength": 1,
+                "title": "Mime Type",
+                "type": "string"
+              },
+              "sha256": {
+                "pattern": "^[a-f0-9]{64}$",
+                "title": "Sha256",
+                "type": "string"
+              },
+              "uri": {
+                "minLength": 1,
+                "title": "Uri",
+                "type": "string"
+              }
+            },
+            "required": [
+              "uri",
+              "mime_type",
+              "sha256",
+              "display_name"
+            ],
+            "title": "ResourceRef",
+            "type": "object"
+          },
+          "SourceRef": {
+            "additionalProperties": false,
+            "properties": {
+              "anchor": {
+                "additionalProperties": {
+                  "$ref": "#/$defs/JsonValue"
+                },
+                "title": "Anchor",
+                "type": "object"
+              },
+              "blob_id": {
+                "format": "uuid",
+                "title": "Blob Id",
+                "type": "string"
+              },
+              "observation_id": {
+                "format": "uuid",
+                "title": "Observation Id",
+                "type": "string"
+              }
+            },
+            "required": [
+              "observation_id",
+              "blob_id",
+              "anchor"
+            ],
+            "title": "SourceRef",
+            "type": "object"
+          }
+        },
+        "additionalProperties": false,
+        "properties": {
+          "cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Cursor"
+          },
+          "display_name": {
+            "minLength": 1,
+            "title": "Display Name",
+            "type": "string"
+          },
+          "entity_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Entity Id"
+          },
+          "entity_type": {
+            "minLength": 1,
+            "title": "Entity Type",
+            "type": "string"
+          },
+          "facts": {
+            "additionalProperties": {
+              "$ref": "#/$defs/JsonValue"
+            },
+            "title": "Facts",
+            "type": "object"
+          },
+          "files": {
+            "items": {
+              "$ref": "#/$defs/ResourceRef"
+            },
+            "title": "Files",
+            "type": "array"
+          },
+          "links": {
+            "items": {
+              "$ref": "#/$defs/LinkResult"
+            },
+            "title": "Links",
+            "type": "array"
+          },
+          "schema_version": {
+            "const": "1",
+            "default": "1",
+            "title": "Schema Version",
+            "type": "string"
+          },
+          "sources": {
+            "items": {
+              "$ref": "#/$defs/SourceRef"
+            },
+            "title": "Sources",
+            "type": "array"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Warnings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "entity_id",
+          "entity_type",
+          "display_name",
+          "facts",
+          "links",
+          "sources",
+          "files",
+          "warnings"
+        ],
+        "title": "MCPEnvelope",
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
+      "description": "[NOT IMPLEMENTED; stage 4] Search scoped current source fragments",
+      "inputSchema": {
+        "$defs": {
+          "SearchFilters": {
+            "additionalProperties": false,
+            "properties": {
+              "category": {
+                "anyOf": [
+                  {
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Category"
+              },
+              "discipline_id": {
+                "anyOf": [
+                  {
+                    "format": "uuid",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Discipline Id"
+              },
+              "entity_type": {
+                "anyOf": [
+                  {
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Entity Type"
+              },
+              "include_history": {
+                "default": false,
+                "title": "Include History",
+                "type": "boolean"
+              },
+              "project_id": {
+                "format": "uuid",
+                "title": "Project Id",
+                "type": "string"
+              },
+              "zone_id": {
+                "anyOf": [
+                  {
+                    "format": "uuid",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Zone Id"
+              }
+            },
+            "required": [
+              "project_id"
+            ],
+            "title": "SearchFilters",
+            "type": "object"
+          }
+        },
+        "additionalProperties": false,
+        "properties": {
+          "filters": {
+            "$ref": "#/$defs/SearchFilters"
+          },
+          "query": {
+            "minLength": 1,
+            "title": "Query",
+            "type": "string"
+          },
+          "top_k": {
+            "default": 20,
+            "maximum": 100,
+            "minimum": 1,
+            "title": "Top K",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "query",
+          "filters"
+        ],
+        "title": "SearchSources",
+        "type": "object"
+      },
+      "name": "search_sources",
+      "outputSchema": {
+        "$defs": {
+          "JsonValue": {},
+          "LinkResult": {
+            "additionalProperties": false,
+            "properties": {
+              "evidence": {
+                "items": {
+                  "$ref": "#/$defs/SourceRef"
+                },
+                "title": "Evidence",
+                "type": "array"
+              },
+              "id": {
+                "format": "uuid",
+                "title": "Id",
+                "type": "string"
+              },
+              "status": {
+                "enum": [
+                  "candidate",
+                  "confirmed",
+                  "rejected"
+                ],
+                "title": "Status",
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "status",
+              "evidence"
+            ],
+            "title": "LinkResult",
+            "type": "object"
+          },
+          "ResourceRef": {
+            "additionalProperties": false,
+            "properties": {
+              "display_name": {
+                "minLength": 1,
+                "title": "Display Name",
+                "type": "string"
+              },
+              "mime_type": {
+                "minLength": 1,
+                "title": "Mime Type",
+                "type": "string"
+              },
+              "sha256": {
+                "pattern": "^[a-f0-9]{64}$",
+                "title": "Sha256",
+                "type": "string"
+              },
+              "uri": {
+                "minLength": 1,
+                "title": "Uri",
+                "type": "string"
+              }
+            },
+            "required": [
+              "uri",
+              "mime_type",
+              "sha256",
+              "display_name"
+            ],
+            "title": "ResourceRef",
+            "type": "object"
+          },
+          "SourceRef": {
+            "additionalProperties": false,
+            "properties": {
+              "anchor": {
+                "additionalProperties": {
+                  "$ref": "#/$defs/JsonValue"
+                },
+                "title": "Anchor",
+                "type": "object"
+              },
+              "blob_id": {
+                "format": "uuid",
+                "title": "Blob Id",
+                "type": "string"
+              },
+              "observation_id": {
+                "format": "uuid",
+                "title": "Observation Id",
+                "type": "string"
+              }
+            },
+            "required": [
+              "observation_id",
+              "blob_id",
+              "anchor"
+            ],
+            "title": "SourceRef",
+            "type": "object"
+          }
+        },
+        "additionalProperties": false,
+        "properties": {
+          "cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Cursor"
+          },
+          "display_name": {
+            "minLength": 1,
+            "title": "Display Name",
+            "type": "string"
+          },
+          "entity_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Entity Id"
+          },
+          "entity_type": {
+            "minLength": 1,
+            "title": "Entity Type",
+            "type": "string"
+          },
+          "facts": {
+            "additionalProperties": {
+              "$ref": "#/$defs/JsonValue"
+            },
+            "title": "Facts",
+            "type": "object"
+          },
+          "files": {
+            "items": {
+              "$ref": "#/$defs/ResourceRef"
+            },
+            "title": "Files",
+            "type": "array"
+          },
+          "links": {
+            "items": {
+              "$ref": "#/$defs/LinkResult"
+            },
+            "title": "Links",
+            "type": "array"
+          },
+          "schema_version": {
+            "const": "1",
+            "default": "1",
+            "title": "Schema Version",
+            "type": "string"
+          },
+          "sources": {
+            "items": {
+              "$ref": "#/$defs/SourceRef"
+            },
+            "title": "Sources",
+            "type": "array"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Warnings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "entity_id",
+          "entity_type",
+          "display_name",
+          "facts",
+          "links",
+          "sources",
+          "files",
+          "warnings"
+        ],
+        "title": "MCPEnvelope",
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
+      "description": "[NOT IMPLEMENTED; stage 6] List scoped documents",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "cursor": {
+            "anyOf": [
+              {
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Cursor"
+          },
+          "discipline_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Discipline Id"
+          },
+          "doc_type": {
+            "anyOf": [
+              {
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Doc Type"
+          },
+          "number": {
+            "anyOf": [
+              {
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Number"
+          },
+          "project_id": {
+            "format": "uuid",
+            "title": "Project Id",
+            "type": "string"
+          },
+          "zone_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Zone Id"
+          }
+        },
+        "required": [
+          "project_id"
+        ],
+        "title": "ListWorkingDocuments",
+        "type": "object"
+      },
+      "name": "list_working_documents",
+      "outputSchema": {
+        "$defs": {
+          "JsonValue": {},
+          "LinkResult": {
+            "additionalProperties": false,
+            "properties": {
+              "evidence": {
+                "items": {
+                  "$ref": "#/$defs/SourceRef"
+                },
+                "title": "Evidence",
+                "type": "array"
+              },
+              "id": {
+                "format": "uuid",
+                "title": "Id",
+                "type": "string"
+              },
+              "status": {
+                "enum": [
+                  "candidate",
+                  "confirmed",
+                  "rejected"
+                ],
+                "title": "Status",
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "status",
+              "evidence"
+            ],
+            "title": "LinkResult",
+            "type": "object"
+          },
+          "ResourceRef": {
+            "additionalProperties": false,
+            "properties": {
+              "display_name": {
+                "minLength": 1,
+                "title": "Display Name",
+                "type": "string"
+              },
+              "mime_type": {
+                "minLength": 1,
+                "title": "Mime Type",
+                "type": "string"
+              },
+              "sha256": {
+                "pattern": "^[a-f0-9]{64}$",
+                "title": "Sha256",
+                "type": "string"
+              },
+              "uri": {
+                "minLength": 1,
+                "title": "Uri",
+                "type": "string"
+              }
+            },
+            "required": [
+              "uri",
+              "mime_type",
+              "sha256",
+              "display_name"
+            ],
+            "title": "ResourceRef",
+            "type": "object"
+          },
+          "SourceRef": {
+            "additionalProperties": false,
+            "properties": {
+              "anchor": {
+                "additionalProperties": {
+                  "$ref": "#/$defs/JsonValue"
+                },
+                "title": "Anchor",
+                "type": "object"
+              },
+              "blob_id": {
+                "format": "uuid",
+                "title": "Blob Id",
+                "type": "string"
+              },
+              "observation_id": {
+                "format": "uuid",
+                "title": "Observation Id",
+                "type": "string"
+              }
+            },
+            "required": [
+              "observation_id",
+              "blob_id",
+              "anchor"
+            ],
+            "title": "SourceRef",
+            "type": "object"
+          }
+        },
+        "additionalProperties": false,
+        "properties": {
+          "cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Cursor"
+          },
+          "display_name": {
+            "minLength": 1,
+            "title": "Display Name",
+            "type": "string"
+          },
+          "entity_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Entity Id"
+          },
+          "entity_type": {
+            "minLength": 1,
+            "title": "Entity Type",
+            "type": "string"
+          },
+          "facts": {
+            "additionalProperties": {
+              "$ref": "#/$defs/JsonValue"
+            },
+            "title": "Facts",
+            "type": "object"
+          },
+          "files": {
+            "items": {
+              "$ref": "#/$defs/ResourceRef"
+            },
+            "title": "Files",
+            "type": "array"
+          },
+          "links": {
+            "items": {
+              "$ref": "#/$defs/LinkResult"
+            },
+            "title": "Links",
+            "type": "array"
+          },
+          "schema_version": {
+            "const": "1",
+            "default": "1",
+            "title": "Schema Version",
+            "type": "string"
+          },
+          "sources": {
+            "items": {
+              "$ref": "#/$defs/SourceRef"
+            },
+            "title": "Sources",
+            "type": "array"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Warnings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "entity_id",
+          "entity_type",
+          "display_name",
+          "facts",
+          "links",
+          "sources",
+          "files",
+          "warnings"
+        ],
+        "title": "MCPEnvelope",
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
+      "description": "[NOT IMPLEMENTED; stage 6] Read current frozen context",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "workdoc_id": {
+            "format": "uuid",
+            "title": "Workdoc Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "workdoc_id"
+        ],
+        "title": "GetWorkingDocument",
+        "type": "object"
+      },
+      "name": "get_working_document",
+      "outputSchema": {
+        "$defs": {
+          "JsonValue": {},
+          "LinkResult": {
+            "additionalProperties": false,
+            "properties": {
+              "evidence": {
+                "items": {
+                  "$ref": "#/$defs/SourceRef"
+                },
+                "title": "Evidence",
+                "type": "array"
+              },
+              "id": {
+                "format": "uuid",
+                "title": "Id",
+                "type": "string"
+              },
+              "status": {
+                "enum": [
+                  "candidate",
+                  "confirmed",
+                  "rejected"
+                ],
+                "title": "Status",
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "status",
+              "evidence"
+            ],
+            "title": "LinkResult",
+            "type": "object"
+          },
+          "ResourceRef": {
+            "additionalProperties": false,
+            "properties": {
+              "display_name": {
+                "minLength": 1,
+                "title": "Display Name",
+                "type": "string"
+              },
+              "mime_type": {
+                "minLength": 1,
+                "title": "Mime Type",
+                "type": "string"
+              },
+              "sha256": {
+                "pattern": "^[a-f0-9]{64}$",
+                "title": "Sha256",
+                "type": "string"
+              },
+              "uri": {
+                "minLength": 1,
+                "title": "Uri",
+                "type": "string"
+              }
+            },
+            "required": [
+              "uri",
+              "mime_type",
+              "sha256",
+              "display_name"
+            ],
+            "title": "ResourceRef",
+            "type": "object"
+          },
+          "SourceRef": {
+            "additionalProperties": false,
+            "properties": {
+              "anchor": {
+                "additionalProperties": {
+                  "$ref": "#/$defs/JsonValue"
+                },
+                "title": "Anchor",
+                "type": "object"
+              },
+              "blob_id": {
+                "format": "uuid",
+                "title": "Blob Id",
+                "type": "string"
+              },
+              "observation_id": {
+                "format": "uuid",
+                "title": "Observation Id",
+                "type": "string"
+              }
+            },
+            "required": [
+              "observation_id",
+              "blob_id",
+              "anchor"
+            ],
+            "title": "SourceRef",
+            "type": "object"
+          }
+        },
+        "additionalProperties": false,
+        "properties": {
+          "cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Cursor"
+          },
+          "display_name": {
+            "minLength": 1,
+            "title": "Display Name",
+            "type": "string"
+          },
+          "entity_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Entity Id"
+          },
+          "entity_type": {
+            "minLength": 1,
+            "title": "Entity Type",
+            "type": "string"
+          },
+          "facts": {
+            "additionalProperties": {
+              "$ref": "#/$defs/JsonValue"
+            },
+            "title": "Facts",
+            "type": "object"
+          },
+          "files": {
+            "items": {
+              "$ref": "#/$defs/ResourceRef"
+            },
+            "title": "Files",
+            "type": "array"
+          },
+          "links": {
+            "items": {
+              "$ref": "#/$defs/LinkResult"
+            },
+            "title": "Links",
+            "type": "array"
+          },
+          "schema_version": {
+            "const": "1",
+            "default": "1",
+            "title": "Schema Version",
+            "type": "string"
+          },
+          "sources": {
+            "items": {
+              "$ref": "#/$defs/SourceRef"
+            },
+            "title": "Sources",
+            "type": "array"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Warnings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "entity_id",
+          "entity_type",
+          "display_name",
+          "facts",
+          "links",
+          "sources",
+          "files",
+          "warnings"
+        ],
+        "title": "MCPEnvelope",
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
+      "description": "[NOT IMPLEMENTED; stage 6] Resolve immutable current file",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "workdoc_id": {
+            "format": "uuid",
+            "title": "Workdoc Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "workdoc_id"
+        ],
+        "title": "GetCurrentWorkFile",
+        "type": "object"
+      },
+      "name": "get_current_work_file",
+      "outputSchema": {
+        "$defs": {
+          "JsonValue": {},
+          "LinkResult": {
+            "additionalProperties": false,
+            "properties": {
+              "evidence": {
+                "items": {
+                  "$ref": "#/$defs/SourceRef"
+                },
+                "title": "Evidence",
+                "type": "array"
+              },
+              "id": {
+                "format": "uuid",
+                "title": "Id",
+                "type": "string"
+              },
+              "status": {
+                "enum": [
+                  "candidate",
+                  "confirmed",
+                  "rejected"
+                ],
+                "title": "Status",
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "status",
+              "evidence"
+            ],
+            "title": "LinkResult",
+            "type": "object"
+          },
+          "ResourceRef": {
+            "additionalProperties": false,
+            "properties": {
+              "display_name": {
+                "minLength": 1,
+                "title": "Display Name",
+                "type": "string"
+              },
+              "mime_type": {
+                "minLength": 1,
+                "title": "Mime Type",
+                "type": "string"
+              },
+              "sha256": {
+                "pattern": "^[a-f0-9]{64}$",
+                "title": "Sha256",
+                "type": "string"
+              },
+              "uri": {
+                "minLength": 1,
+                "title": "Uri",
+                "type": "string"
+              }
+            },
+            "required": [
+              "uri",
+              "mime_type",
+              "sha256",
+              "display_name"
+            ],
+            "title": "ResourceRef",
+            "type": "object"
+          },
+          "SourceRef": {
+            "additionalProperties": false,
+            "properties": {
+              "anchor": {
+                "additionalProperties": {
+                  "$ref": "#/$defs/JsonValue"
+                },
+                "title": "Anchor",
+                "type": "object"
+              },
+              "blob_id": {
+                "format": "uuid",
+                "title": "Blob Id",
+                "type": "string"
+              },
+              "observation_id": {
+                "format": "uuid",
+                "title": "Observation Id",
+                "type": "string"
+              }
+            },
+            "required": [
+              "observation_id",
+              "blob_id",
+              "anchor"
+            ],
+            "title": "SourceRef",
+            "type": "object"
+          }
+        },
+        "additionalProperties": false,
+        "properties": {
+          "cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Cursor"
+          },
+          "display_name": {
+            "minLength": 1,
+            "title": "Display Name",
+            "type": "string"
+          },
+          "entity_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Entity Id"
+          },
+          "entity_type": {
+            "minLength": 1,
+            "title": "Entity Type",
+            "type": "string"
+          },
+          "facts": {
+            "additionalProperties": {
+              "$ref": "#/$defs/JsonValue"
+            },
+            "title": "Facts",
+            "type": "object"
+          },
+          "files": {
+            "items": {
+              "$ref": "#/$defs/ResourceRef"
+            },
+            "title": "Files",
+            "type": "array"
+          },
+          "links": {
+            "items": {
+              "$ref": "#/$defs/LinkResult"
+            },
+            "title": "Links",
+            "type": "array"
+          },
+          "schema_version": {
+            "const": "1",
+            "default": "1",
+            "title": "Schema Version",
+            "type": "string"
+          },
+          "sources": {
+            "items": {
+              "$ref": "#/$defs/SourceRef"
+            },
+            "title": "Sources",
+            "type": "array"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Warnings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "entity_id",
+          "entity_type",
+          "display_name",
+          "facts",
+          "links",
+          "sources",
+          "files",
+          "warnings"
+        ],
+        "title": "MCPEnvelope",
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
+      "description": "[NOT IMPLEMENTED; stage 8] Read actual installation by zone",
+      "inputSchema": {
+        "$defs": {
+          "DateRange": {
+            "additionalProperties": false,
+            "properties": {
+              "end": {
+                "format": "date",
+                "title": "End",
+                "type": "string"
+              },
+              "start": {
+                "format": "date",
+                "title": "Start",
+                "type": "string"
+              }
+            },
+            "required": [
+              "start",
+              "end"
+            ],
+            "title": "DateRange",
+            "type": "object"
+          }
+        },
+        "additionalProperties": false,
+        "properties": {
+          "discipline_id": {
+            "format": "uuid",
+            "title": "Discipline Id",
+            "type": "string"
+          },
+          "material_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Material Id"
+          },
+          "period": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/DateRange"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "status": {
+            "anyOf": [
+              {
+                "enum": [
+                  "reported",
+                  "confirmed"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Status"
+          },
+          "zone_id": {
+            "format": "uuid",
+            "title": "Zone Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "zone_id",
+          "discipline_id"
+        ],
+        "title": "ListActualWork",
+        "type": "object"
+      },
+      "name": "list_actual_work",
+      "outputSchema": {
+        "$defs": {
+          "JsonValue": {},
+          "LinkResult": {
+            "additionalProperties": false,
+            "properties": {
+              "evidence": {
+                "items": {
+                  "$ref": "#/$defs/SourceRef"
+                },
+                "title": "Evidence",
+                "type": "array"
+              },
+              "id": {
+                "format": "uuid",
+                "title": "Id",
+                "type": "string"
+              },
+              "status": {
+                "enum": [
+                  "candidate",
+                  "confirmed",
+                  "rejected"
+                ],
+                "title": "Status",
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "status",
+              "evidence"
+            ],
+            "title": "LinkResult",
+            "type": "object"
+          },
+          "ResourceRef": {
+            "additionalProperties": false,
+            "properties": {
+              "display_name": {
+                "minLength": 1,
+                "title": "Display Name",
+                "type": "string"
+              },
+              "mime_type": {
+                "minLength": 1,
+                "title": "Mime Type",
+                "type": "string"
+              },
+              "sha256": {
+                "pattern": "^[a-f0-9]{64}$",
+                "title": "Sha256",
+                "type": "string"
+              },
+              "uri": {
+                "minLength": 1,
+                "title": "Uri",
+                "type": "string"
+              }
+            },
+            "required": [
+              "uri",
+              "mime_type",
+              "sha256",
+              "display_name"
+            ],
+            "title": "ResourceRef",
+            "type": "object"
+          },
+          "SourceRef": {
+            "additionalProperties": false,
+            "properties": {
+              "anchor": {
+                "additionalProperties": {
+                  "$ref": "#/$defs/JsonValue"
+                },
+                "title": "Anchor",
+                "type": "object"
+              },
+              "blob_id": {
+                "format": "uuid",
+                "title": "Blob Id",
+                "type": "string"
+              },
+              "observation_id": {
+                "format": "uuid",
+                "title": "Observation Id",
+                "type": "string"
+              }
+            },
+            "required": [
+              "observation_id",
+              "blob_id",
+              "anchor"
+            ],
+            "title": "SourceRef",
+            "type": "object"
+          }
+        },
+        "additionalProperties": false,
+        "properties": {
+          "cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Cursor"
+          },
+          "display_name": {
+            "minLength": 1,
+            "title": "Display Name",
+            "type": "string"
+          },
+          "entity_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Entity Id"
+          },
+          "entity_type": {
+            "minLength": 1,
+            "title": "Entity Type",
+            "type": "string"
+          },
+          "facts": {
+            "additionalProperties": {
+              "$ref": "#/$defs/JsonValue"
+            },
+            "title": "Facts",
+            "type": "object"
+          },
+          "files": {
+            "items": {
+              "$ref": "#/$defs/ResourceRef"
+            },
+            "title": "Files",
+            "type": "array"
+          },
+          "links": {
+            "items": {
+              "$ref": "#/$defs/LinkResult"
+            },
+            "title": "Links",
+            "type": "array"
+          },
+          "schema_version": {
+            "const": "1",
+            "default": "1",
+            "title": "Schema Version",
+            "type": "string"
+          },
+          "sources": {
+            "items": {
+              "$ref": "#/$defs/SourceRef"
+            },
+            "title": "Sources",
+            "type": "array"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Warnings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "entity_id",
+          "entity_type",
+          "display_name",
+          "facts",
+          "links",
+          "sources",
+          "files",
+          "warnings"
+        ],
+        "title": "MCPEnvelope",
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
+      "description": "[NOT IMPLEMENTED; stage 8] Read purchase totals",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "material_id": {
+            "format": "uuid",
+            "title": "Material Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "material_id"
+        ],
+        "title": "GetProcurementSummary",
+        "type": "object"
+      },
+      "name": "get_procurement_summary",
+      "outputSchema": {
+        "$defs": {
+          "JsonValue": {},
+          "LinkResult": {
+            "additionalProperties": false,
+            "properties": {
+              "evidence": {
+                "items": {
+                  "$ref": "#/$defs/SourceRef"
+                },
+                "title": "Evidence",
+                "type": "array"
+              },
+              "id": {
+                "format": "uuid",
+                "title": "Id",
+                "type": "string"
+              },
+              "status": {
+                "enum": [
+                  "candidate",
+                  "confirmed",
+                  "rejected"
+                ],
+                "title": "Status",
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "status",
+              "evidence"
+            ],
+            "title": "LinkResult",
+            "type": "object"
+          },
+          "ResourceRef": {
+            "additionalProperties": false,
+            "properties": {
+              "display_name": {
+                "minLength": 1,
+                "title": "Display Name",
+                "type": "string"
+              },
+              "mime_type": {
+                "minLength": 1,
+                "title": "Mime Type",
+                "type": "string"
+              },
+              "sha256": {
+                "pattern": "^[a-f0-9]{64}$",
+                "title": "Sha256",
+                "type": "string"
+              },
+              "uri": {
+                "minLength": 1,
+                "title": "Uri",
+                "type": "string"
+              }
+            },
+            "required": [
+              "uri",
+              "mime_type",
+              "sha256",
+              "display_name"
+            ],
+            "title": "ResourceRef",
+            "type": "object"
+          },
+          "SourceRef": {
+            "additionalProperties": false,
+            "properties": {
+              "anchor": {
+                "additionalProperties": {
+                  "$ref": "#/$defs/JsonValue"
+                },
+                "title": "Anchor",
+                "type": "object"
+              },
+              "blob_id": {
+                "format": "uuid",
+                "title": "Blob Id",
+                "type": "string"
+              },
+              "observation_id": {
+                "format": "uuid",
+                "title": "Observation Id",
+                "type": "string"
+              }
+            },
+            "required": [
+              "observation_id",
+              "blob_id",
+              "anchor"
+            ],
+            "title": "SourceRef",
+            "type": "object"
+          }
+        },
+        "additionalProperties": false,
+        "properties": {
+          "cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Cursor"
+          },
+          "display_name": {
+            "minLength": 1,
+            "title": "Display Name",
+            "type": "string"
+          },
+          "entity_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Entity Id"
+          },
+          "entity_type": {
+            "minLength": 1,
+            "title": "Entity Type",
+            "type": "string"
+          },
+          "facts": {
+            "additionalProperties": {
+              "$ref": "#/$defs/JsonValue"
+            },
+            "title": "Facts",
+            "type": "object"
+          },
+          "files": {
+            "items": {
+              "$ref": "#/$defs/ResourceRef"
+            },
+            "title": "Files",
+            "type": "array"
+          },
+          "links": {
+            "items": {
+              "$ref": "#/$defs/LinkResult"
+            },
+            "title": "Links",
+            "type": "array"
+          },
+          "schema_version": {
+            "const": "1",
+            "default": "1",
+            "title": "Schema Version",
+            "type": "string"
+          },
+          "sources": {
+            "items": {
+              "$ref": "#/$defs/SourceRef"
+            },
+            "title": "Sources",
+            "type": "array"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Warnings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "entity_id",
+          "entity_type",
+          "display_name",
+          "facts",
+          "links",
+          "sources",
+          "files",
+          "warnings"
+        ],
+        "title": "MCPEnvelope",
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
+      "description": "[NOT IMPLEMENTED; stage 8] Evaluate a versioned RuleSet",
+      "inputSchema": {
+        "$defs": {
+          "DateRange": {
+            "additionalProperties": false,
+            "properties": {
+              "end": {
+                "format": "date",
+                "title": "End",
+                "type": "string"
+              },
+              "start": {
+                "format": "date",
+                "title": "Start",
+                "type": "string"
+              }
+            },
+            "required": [
+              "start",
+              "end"
+            ],
+            "title": "DateRange",
+            "type": "object"
+          }
+        },
+        "additionalProperties": false,
+        "properties": {
+          "context_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Context Id"
+          },
+          "interval": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/DateRange"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "reference_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Reference Date"
+          },
+          "target_id": {
+            "format": "uuid",
+            "title": "Target Id",
+            "type": "string"
+          },
+          "target_type": {
+            "enum": [
+              "material",
+              "working_document",
+              "project",
+              "zone",
+              "discipline"
+            ],
+            "title": "Target Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "target_type",
+          "target_id"
+        ],
+        "title": "CheckCompleteness",
+        "type": "object"
+      },
+      "name": "check_completeness",
+      "outputSchema": {
+        "$defs": {
+          "JsonValue": {},
+          "LinkResult": {
+            "additionalProperties": false,
+            "properties": {
+              "evidence": {
+                "items": {
+                  "$ref": "#/$defs/SourceRef"
+                },
+                "title": "Evidence",
+                "type": "array"
+              },
+              "id": {
+                "format": "uuid",
+                "title": "Id",
+                "type": "string"
+              },
+              "status": {
+                "enum": [
+                  "candidate",
+                  "confirmed",
+                  "rejected"
+                ],
+                "title": "Status",
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "status",
+              "evidence"
+            ],
+            "title": "LinkResult",
+            "type": "object"
+          },
+          "ResourceRef": {
+            "additionalProperties": false,
+            "properties": {
+              "display_name": {
+                "minLength": 1,
+                "title": "Display Name",
+                "type": "string"
+              },
+              "mime_type": {
+                "minLength": 1,
+                "title": "Mime Type",
+                "type": "string"
+              },
+              "sha256": {
+                "pattern": "^[a-f0-9]{64}$",
+                "title": "Sha256",
+                "type": "string"
+              },
+              "uri": {
+                "minLength": 1,
+                "title": "Uri",
+                "type": "string"
+              }
+            },
+            "required": [
+              "uri",
+              "mime_type",
+              "sha256",
+              "display_name"
+            ],
+            "title": "ResourceRef",
+            "type": "object"
+          },
+          "SourceRef": {
+            "additionalProperties": false,
+            "properties": {
+              "anchor": {
+                "additionalProperties": {
+                  "$ref": "#/$defs/JsonValue"
+                },
+                "title": "Anchor",
+                "type": "object"
+              },
+              "blob_id": {
+                "format": "uuid",
+                "title": "Blob Id",
+                "type": "string"
+              },
+              "observation_id": {
+                "format": "uuid",
+                "title": "Observation Id",
+                "type": "string"
+              }
+            },
+            "required": [
+              "observation_id",
+              "blob_id",
+              "anchor"
+            ],
+            "title": "SourceRef",
+            "type": "object"
+          }
+        },
+        "additionalProperties": false,
+        "properties": {
+          "cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Cursor"
+          },
+          "display_name": {
+            "minLength": 1,
+            "title": "Display Name",
+            "type": "string"
+          },
+          "entity_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Entity Id"
+          },
+          "entity_type": {
+            "minLength": 1,
+            "title": "Entity Type",
+            "type": "string"
+          },
+          "facts": {
+            "additionalProperties": {
+              "$ref": "#/$defs/JsonValue"
+            },
+            "title": "Facts",
+            "type": "object"
+          },
+          "files": {
+            "items": {
+              "$ref": "#/$defs/ResourceRef"
+            },
+            "title": "Files",
+            "type": "array"
+          },
+          "links": {
+            "items": {
+              "$ref": "#/$defs/LinkResult"
+            },
+            "title": "Links",
+            "type": "array"
+          },
+          "schema_version": {
+            "const": "1",
+            "default": "1",
+            "title": "Schema Version",
+            "type": "string"
+          },
+          "sources": {
+            "items": {
+              "$ref": "#/$defs/SourceRef"
+            },
+            "title": "Sources",
+            "type": "array"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Warnings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "entity_id",
+          "entity_type",
+          "display_name",
+          "facts",
+          "links",
+          "sources",
+          "files",
+          "warnings"
+        ],
+        "title": "MCPEnvelope",
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false
+      },
+      "description": "[NOT IMPLEMENTED; stage 8] Prepare scoped upload ticket",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "expected_revision_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Revision Id"
+          },
+          "filename": {
+            "minLength": 1,
+            "title": "Filename",
+            "type": "string"
+          },
+          "size_bytes": {
+            "exclusiveMinimum": 0,
+            "maximum": 104857600,
+            "title": "Size Bytes",
+            "type": "integer"
+          },
+          "workdoc_id": {
+            "format": "uuid",
+            "title": "Workdoc Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "workdoc_id",
+          "expected_revision_id",
+          "filename",
+          "size_bytes"
+        ],
+        "title": "PrepareWorkUpload",
+        "type": "object"
+      },
+      "name": "prepare_work_upload",
+      "outputSchema": {
+        "$defs": {
+          "JsonValue": {},
+          "LinkResult": {
+            "additionalProperties": false,
+            "properties": {
+              "evidence": {
+                "items": {
+                  "$ref": "#/$defs/SourceRef"
+                },
+                "title": "Evidence",
+                "type": "array"
+              },
+              "id": {
+                "format": "uuid",
+                "title": "Id",
+                "type": "string"
+              },
+              "status": {
+                "enum": [
+                  "candidate",
+                  "confirmed",
+                  "rejected"
+                ],
+                "title": "Status",
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "status",
+              "evidence"
+            ],
+            "title": "LinkResult",
+            "type": "object"
+          },
+          "ResourceRef": {
+            "additionalProperties": false,
+            "properties": {
+              "display_name": {
+                "minLength": 1,
+                "title": "Display Name",
+                "type": "string"
+              },
+              "mime_type": {
+                "minLength": 1,
+                "title": "Mime Type",
+                "type": "string"
+              },
+              "sha256": {
+                "pattern": "^[a-f0-9]{64}$",
+                "title": "Sha256",
+                "type": "string"
+              },
+              "uri": {
+                "minLength": 1,
+                "title": "Uri",
+                "type": "string"
+              }
+            },
+            "required": [
+              "uri",
+              "mime_type",
+              "sha256",
+              "display_name"
+            ],
+            "title": "ResourceRef",
+            "type": "object"
+          },
+          "SourceRef": {
+            "additionalProperties": false,
+            "properties": {
+              "anchor": {
+                "additionalProperties": {
+                  "$ref": "#/$defs/JsonValue"
+                },
+                "title": "Anchor",
+                "type": "object"
+              },
+              "blob_id": {
+                "format": "uuid",
+                "title": "Blob Id",
+                "type": "string"
+              },
+              "observation_id": {
+                "format": "uuid",
+                "title": "Observation Id",
+                "type": "string"
+              }
+            },
+            "required": [
+              "observation_id",
+              "blob_id",
+              "anchor"
+            ],
+            "title": "SourceRef",
+            "type": "object"
+          }
+        },
+        "additionalProperties": false,
+        "properties": {
+          "cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Cursor"
+          },
+          "display_name": {
+            "minLength": 1,
+            "title": "Display Name",
+            "type": "string"
+          },
+          "entity_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Entity Id"
+          },
+          "entity_type": {
+            "minLength": 1,
+            "title": "Entity Type",
+            "type": "string"
+          },
+          "facts": {
+            "additionalProperties": {
+              "$ref": "#/$defs/JsonValue"
+            },
+            "title": "Facts",
+            "type": "object"
+          },
+          "files": {
+            "items": {
+              "$ref": "#/$defs/ResourceRef"
+            },
+            "title": "Files",
+            "type": "array"
+          },
+          "links": {
+            "items": {
+              "$ref": "#/$defs/LinkResult"
+            },
+            "title": "Links",
+            "type": "array"
+          },
+          "schema_version": {
+            "const": "1",
+            "default": "1",
+            "title": "Schema Version",
+            "type": "string"
+          },
+          "sources": {
+            "items": {
+              "$ref": "#/$defs/SourceRef"
+            },
+            "title": "Sources",
+            "type": "array"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Warnings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "entity_id",
+          "entity_type",
+          "display_name",
+          "facts",
+          "links",
+          "sources",
+          "files",
+          "warnings"
+        ],
+        "title": "MCPEnvelope",
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": false
+      },
+      "description": "[NOT IMPLEMENTED; stage 8] Commit DOCX and context",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "change_note": {
+            "minLength": 1,
+            "title": "Change Note",
+            "type": "string"
+          },
+          "context_id": {
+            "format": "uuid",
+            "title": "Context Id",
+            "type": "string"
+          },
+          "expected_context_version": {
+            "minimum": 1,
+            "title": "Expected Context Version",
+            "type": "integer"
+          },
+          "expected_revision_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Revision Id"
+          },
+          "idempotency_key": {
+            "minLength": 1,
+            "title": "Idempotency Key",
+            "type": "string"
+          },
+          "upload_id": {
+            "format": "uuid",
+            "title": "Upload Id",
+            "type": "string"
+          },
+          "workdoc_id": {
+            "format": "uuid",
+            "title": "Workdoc Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "workdoc_id",
+          "upload_id",
+          "expected_revision_id",
+          "context_id",
+          "expected_context_version",
+          "change_note",
+          "idempotency_key"
+        ],
+        "title": "CreateWorkRevision",
+        "type": "object"
+      },
+      "name": "create_work_revision",
+      "outputSchema": {
+        "$defs": {
+          "JsonValue": {},
+          "LinkResult": {
+            "additionalProperties": false,
+            "properties": {
+              "evidence": {
+                "items": {
+                  "$ref": "#/$defs/SourceRef"
+                },
+                "title": "Evidence",
+                "type": "array"
+              },
+              "id": {
+                "format": "uuid",
+                "title": "Id",
+                "type": "string"
+              },
+              "status": {
+                "enum": [
+                  "candidate",
+                  "confirmed",
+                  "rejected"
+                ],
+                "title": "Status",
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "status",
+              "evidence"
+            ],
+            "title": "LinkResult",
+            "type": "object"
+          },
+          "ResourceRef": {
+            "additionalProperties": false,
+            "properties": {
+              "display_name": {
+                "minLength": 1,
+                "title": "Display Name",
+                "type": "string"
+              },
+              "mime_type": {
+                "minLength": 1,
+                "title": "Mime Type",
+                "type": "string"
+              },
+              "sha256": {
+                "pattern": "^[a-f0-9]{64}$",
+                "title": "Sha256",
+                "type": "string"
+              },
+              "uri": {
+                "minLength": 1,
+                "title": "Uri",
+                "type": "string"
+              }
+            },
+            "required": [
+              "uri",
+              "mime_type",
+              "sha256",
+              "display_name"
+            ],
+            "title": "ResourceRef",
+            "type": "object"
+          },
+          "SourceRef": {
+            "additionalProperties": false,
+            "properties": {
+              "anchor": {
+                "additionalProperties": {
+                  "$ref": "#/$defs/JsonValue"
+                },
+                "title": "Anchor",
+                "type": "object"
+              },
+              "blob_id": {
+                "format": "uuid",
+                "title": "Blob Id",
+                "type": "string"
+              },
+              "observation_id": {
+                "format": "uuid",
+                "title": "Observation Id",
+                "type": "string"
+              }
+            },
+            "required": [
+              "observation_id",
+              "blob_id",
+              "anchor"
+            ],
+            "title": "SourceRef",
+            "type": "object"
+          }
+        },
+        "additionalProperties": false,
+        "properties": {
+          "cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Cursor"
+          },
+          "display_name": {
+            "minLength": 1,
+            "title": "Display Name",
+            "type": "string"
+          },
+          "entity_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Entity Id"
+          },
+          "entity_type": {
+            "minLength": 1,
+            "title": "Entity Type",
+            "type": "string"
+          },
+          "facts": {
+            "additionalProperties": {
+              "$ref": "#/$defs/JsonValue"
+            },
+            "title": "Facts",
+            "type": "object"
+          },
+          "files": {
+            "items": {
+              "$ref": "#/$defs/ResourceRef"
+            },
+            "title": "Files",
+            "type": "array"
+          },
+          "links": {
+            "items": {
+              "$ref": "#/$defs/LinkResult"
+            },
+            "title": "Links",
+            "type": "array"
+          },
+          "schema_version": {
+            "const": "1",
+            "default": "1",
+            "title": "Schema Version",
+            "type": "string"
+          },
+          "sources": {
+            "items": {
+              "$ref": "#/$defs/SourceRef"
+            },
+            "title": "Sources",
+            "type": "array"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Warnings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "entity_id",
+          "entity_type",
+          "display_name",
+          "facts",
+          "links",
+          "sources",
+          "files",
+          "warnings"
+        ],
+        "title": "MCPEnvelope",
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false
+      },
+      "description": "[NOT IMPLEMENTED; stage 8] Create selected export job",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "context_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Context Id"
+          },
+          "include_candidates": {
+            "default": false,
+            "title": "Include Candidates",
+            "type": "boolean"
+          },
+          "selection_mode": {
+            "default": "selected",
+            "enum": [
+              "selected",
+              "all_confirmed_applicable"
+            ],
+            "title": "Selection Mode",
+            "type": "string"
+          },
+          "target_id": {
+            "format": "uuid",
+            "title": "Target Id",
+            "type": "string"
+          },
+          "target_type": {
+            "enum": [
+              "material",
+              "working_document",
+              "project",
+              "zone",
+              "discipline"
+            ],
+            "title": "Target Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "target_type",
+          "target_id"
+        ],
+        "title": "BuildQualityPackage",
+        "type": "object"
+      },
+      "name": "build_quality_package",
+      "outputSchema": {
+        "$defs": {
+          "JsonValue": {},
+          "LinkResult": {
+            "additionalProperties": false,
+            "properties": {
+              "evidence": {
+                "items": {
+                  "$ref": "#/$defs/SourceRef"
+                },
+                "title": "Evidence",
+                "type": "array"
+              },
+              "id": {
+                "format": "uuid",
+                "title": "Id",
+                "type": "string"
+              },
+              "status": {
+                "enum": [
+                  "candidate",
+                  "confirmed",
+                  "rejected"
+                ],
+                "title": "Status",
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "status",
+              "evidence"
+            ],
+            "title": "LinkResult",
+            "type": "object"
+          },
+          "ResourceRef": {
+            "additionalProperties": false,
+            "properties": {
+              "display_name": {
+                "minLength": 1,
+                "title": "Display Name",
+                "type": "string"
+              },
+              "mime_type": {
+                "minLength": 1,
+                "title": "Mime Type",
+                "type": "string"
+              },
+              "sha256": {
+                "pattern": "^[a-f0-9]{64}$",
+                "title": "Sha256",
+                "type": "string"
+              },
+              "uri": {
+                "minLength": 1,
+                "title": "Uri",
+                "type": "string"
+              }
+            },
+            "required": [
+              "uri",
+              "mime_type",
+              "sha256",
+              "display_name"
+            ],
+            "title": "ResourceRef",
+            "type": "object"
+          },
+          "SourceRef": {
+            "additionalProperties": false,
+            "properties": {
+              "anchor": {
+                "additionalProperties": {
+                  "$ref": "#/$defs/JsonValue"
+                },
+                "title": "Anchor",
+                "type": "object"
+              },
+              "blob_id": {
+                "format": "uuid",
+                "title": "Blob Id",
+                "type": "string"
+              },
+              "observation_id": {
+                "format": "uuid",
+                "title": "Observation Id",
+                "type": "string"
+              }
+            },
+            "required": [
+              "observation_id",
+              "blob_id",
+              "anchor"
+            ],
+            "title": "SourceRef",
+            "type": "object"
+          }
+        },
+        "additionalProperties": false,
+        "properties": {
+          "cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Cursor"
+          },
+          "display_name": {
+            "minLength": 1,
+            "title": "Display Name",
+            "type": "string"
+          },
+          "entity_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Entity Id"
+          },
+          "entity_type": {
+            "minLength": 1,
+            "title": "Entity Type",
+            "type": "string"
+          },
+          "facts": {
+            "additionalProperties": {
+              "$ref": "#/$defs/JsonValue"
+            },
+            "title": "Facts",
+            "type": "object"
+          },
+          "files": {
+            "items": {
+              "$ref": "#/$defs/ResourceRef"
+            },
+            "title": "Files",
+            "type": "array"
+          },
+          "links": {
+            "items": {
+              "$ref": "#/$defs/LinkResult"
+            },
+            "title": "Links",
+            "type": "array"
+          },
+          "schema_version": {
+            "const": "1",
+            "default": "1",
+            "title": "Schema Version",
+            "type": "string"
+          },
+          "sources": {
+            "items": {
+              "$ref": "#/$defs/SourceRef"
+            },
+            "title": "Sources",
+            "type": "array"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Warnings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "entity_id",
+          "entity_type",
+          "display_name",
+          "facts",
+          "links",
+          "sources",
+          "files",
+          "warnings"
+        ],
+        "title": "MCPEnvelope",
+        "type": "object"
+      }
+    }
+  ]
+}

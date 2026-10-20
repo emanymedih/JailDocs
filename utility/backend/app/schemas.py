@@ -1,0 +1,227 @@
+"""Transport contracts shared by REST and the MCP contract stub."""
+
+from datetime import date
+from typing import Annotated, Literal, Self
+from uuid import UUID
+
+from pydantic import BaseModel, ConfigDict, Field, JsonValue, StringConstraints, model_validator
+
+Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
+Version = Annotated[int, Field(strict=True, ge=1)]
+Limit = Annotated[int, Field(strict=True, ge=1, le=100)]
+Quantity = Annotated[str, StringConstraints(pattern=r"^(?:0|[1-9][0-9]*)(?:\.[0-9]{1,6})?$")]
+
+
+class Contract(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class DateRange(Contract):
+    start: date
+    end: date
+
+    @model_validator(mode="after")
+    def ordered(self) -> Self:
+        if self.start > self.end:
+            raise ValueError("start must be on or before end")
+        return self
+
+
+class SearchMaterials(Contract):
+    query: Text
+    project_id: UUID | None = None
+    limit: Limit = 20
+
+
+class GetMaterial(Contract):
+    material_id: UUID
+
+
+class FindQualityDocuments(Contract):
+    material_id: UUID | None = None
+    query: Text | None = None
+    project_id: UUID | None = None
+
+    @model_validator(mode="after")
+    def criterion(self) -> Self:
+        if self.material_id is None and self.query is None:
+            raise ValueError("material_id or query is required")
+        return self
+
+
+class GetQualityDocument(Contract):
+    document_id: UUID
+
+
+class SearchFilters(Contract):
+    project_id: UUID
+    zone_id: UUID | None = None
+    discipline_id: UUID | None = None
+    entity_type: Text | None = None
+    category: Text | None = None
+    include_history: bool = False
+
+
+class SearchSources(Contract):
+    query: Text
+    filters: SearchFilters
+    top_k: Limit = 20
+
+
+class ListWorkingDocuments(Contract):
+    project_id: UUID
+    zone_id: UUID | None = None
+    discipline_id: UUID | None = None
+    doc_type: Text | None = None
+    number: Text | None = None
+    cursor: Text | None = None
+
+
+class GetWorkingDocument(Contract):
+    workdoc_id: UUID
+
+
+class GetCurrentWorkFile(GetWorkingDocument):
+    pass
+
+
+class ListActualWork(Contract):
+    zone_id: UUID
+    discipline_id: UUID
+    material_id: UUID | None = None
+    period: DateRange | None = None
+    status: Literal["reported", "confirmed"] | None = None
+
+
+class GetProcurementSummary(GetMaterial):
+    pass
+
+
+class Target(Contract):
+    target_type: Literal["material", "working_document", "project", "zone", "discipline"]
+    target_id: UUID
+    context_id: UUID | None = None
+
+
+class CheckCompleteness(Target):
+    reference_date: date | None = None
+    interval: DateRange | None = None
+
+    @model_validator(mode="after")
+    def date_policy(self) -> Self:
+        if self.reference_date is not None and self.interval is not None:
+            raise ValueError("use reference_date or interval")
+        return self
+
+
+class PrepareWorkUpload(Contract):
+    workdoc_id: UUID
+    expected_revision_id: UUID | None
+    filename: Text
+    size_bytes: Annotated[int, Field(strict=True, gt=0, le=100 * 1024 * 1024)]
+
+    @model_validator(mode="after")
+    def basename(self) -> Self:
+        if any(char in self.filename for char in ("/", "\\", "\x00", ":")):
+            raise ValueError("filename must be a basename")
+        if not self.filename.lower().endswith(".docx"):
+            raise ValueError("working revision requires DOCX")
+        return self
+
+
+class CreateWorkRevision(Contract):
+    workdoc_id: UUID
+    upload_id: UUID
+    expected_revision_id: UUID | None
+    context_id: UUID
+    expected_context_version: Version
+    change_note: Text
+    idempotency_key: Text
+
+
+class BuildQualityPackage(Target):
+    selection_mode: Literal["selected", "all_confirmed_applicable"] = "selected"
+    include_candidates: bool = False
+
+
+class BatchItemInput(Contract):
+    client_item_key: Text
+    display_name: Text
+
+
+class CreateUploadBatch(Contract):
+    project_id: UUID
+    default_zone_id: UUID | None = None
+    default_discipline_id: UUID | None = None
+    items: Annotated[list[BatchItemInput], Field(min_length=1)]
+
+    @model_validator(mode="after")
+    def unique_items(self) -> Self:
+        keys = [item.client_item_key for item in self.items]
+        if len(keys) != len(set(keys)):
+            raise ValueError("client_item_key must be unique in a batch")
+        return self
+
+
+class IngestAuto(Contract):
+    project_id: UUID
+    upload_id: UUID
+
+
+class CommitStaging(Contract):
+    expected_staging_version: Version
+    accepted_observation_ids: list[UUID]
+    decisions: dict[str, JsonValue]
+
+
+class ErrorDetail(Contract):
+    code: Text
+    message: Text
+    field_path: str | None = None
+    entity_id: UUID | None = None
+    retryable: bool = False
+    details: dict[str, JsonValue] = Field(default_factory=dict)
+
+
+class ErrorEnvelope(Contract):
+    error: ErrorDetail
+    request_id: UUID
+
+
+class ResourceRef(Contract):
+    uri: Text
+    mime_type: Text
+    sha256: Annotated[str, StringConstraints(pattern=r"^[a-f0-9]{64}$")]
+    display_name: Text
+
+
+class SourceRef(Contract):
+    observation_id: UUID
+    blob_id: UUID
+    anchor: dict[str, JsonValue]
+
+
+class LinkResult(Contract):
+    id: UUID
+    status: Literal["candidate", "confirmed", "rejected"]
+    evidence: list[SourceRef]
+
+
+class MCPEnvelope(Contract):
+    schema_version: Literal["1"] = "1"
+    entity_id: UUID | None
+    entity_type: Text
+    display_name: Text
+    facts: dict[str, JsonValue]
+    links: list[LinkResult]
+    sources: list[SourceRef]
+    files: list[ResourceRef]
+    warnings: list[str]
+    cursor: str | None = None
+
+
+class Health(Contract):
+    status: Literal["contract_only"] = "contract_only"
+    stage: Literal[0] = 0
+    spec_version: Literal["1.4"] = "1.4"
+    persistence_enabled: Literal[False] = False
