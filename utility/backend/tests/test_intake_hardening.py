@@ -23,7 +23,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select, update
 
 TEST_DATA = os.environ["JAILDOCS_DATA_DIR"]  # configured once by conftest.py
-HEAD_REVISION = "e5f6a7b8c9d0"
+HEAD_REVISION = "f6a7b8c9d0e1"
 
 
 def auth() -> dict[str, str]:

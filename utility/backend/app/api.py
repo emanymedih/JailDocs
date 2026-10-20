@@ -44,7 +44,9 @@ from app.models import (
     Job,
     Material,
     OutboxEvent,
+    PositionAssessment,
     PositionExport,
+    PositionRuleSet,
     ProcurementDocument,
     Project,
     ProjectAccess,
@@ -66,6 +68,14 @@ from app.security import (
     require_project_access,
     token_path,
 )
+from app.services.domain.completeness import (
+    active_rules,
+    approve_rules,
+    assess_position,
+    assessment_view,
+    create_rules,
+    rule_set_view,
+)
 from app.services.domain.procurement import (
     commit_document_review,
     parse_document,
@@ -78,6 +88,8 @@ from app.services.domain.quality import (
     build_position_export,
     position_documents,
     review_position_document,
+    review_quality_metadata,
+    set_quality_link_status,
 )
 from app.storage import MAX_FILE_BYTES, backup, backup_path, file_sha256, save_blob, validate_upload
 
@@ -420,7 +432,7 @@ def remember_idempotent(
 
 @app.get("/api/v1/health")
 def health() -> dict[str, object]:
-    return {"status": "ready", "stage": 2, "persistence_enabled": True, "spec_version": "1.4"}
+    return {"status": "ready", "stage": 3, "persistence_enabled": True, "spec_version": "1.5"}
 
 
 @app.get("/api/v1/session")
@@ -798,7 +810,7 @@ def persist_upload(
         select(ImportComponent).where(
             ImportComponent.project_id == project_id,
             ImportComponent.blob_id == blob.id,
-            ImportComponent.kind.in_(("unknown", "procurement")),
+            ImportComponent.kind.in_(("unknown", "procurement", "quality")),
             ImportComponent.component_key == "whole",
         )
     )
@@ -1197,7 +1209,7 @@ def attach_position_document(
     actor: Actor = Depends(authenticate),
     db: Session = Depends(get_db),
 ) -> dict[str, object]:
-    link = attach_document(db, actor, str(position_id), str(body.upload_id))
+    link = attach_document(db, actor, str(position_id), str(body.upload_id), body.relation_scope)
     return next(
         row
         for row in position_documents(db, [link.position_id])[link.position_id]
@@ -1226,6 +1238,127 @@ def review_quality_link(
         for row in position_documents(db, [link.position_id])[link.position_id]
         if row["link_id"] == link.id
     )
+
+
+@app.patch("/api/v1/quality-documents/{document_id}/metadata")
+def update_quality_metadata(
+    document_id: UUID,
+    body: s.ReviewQualityMetadata,
+    actor: Actor = Depends(authenticate),
+    db: Session = Depends(get_db),
+) -> dict[str, object]:
+    return review_quality_metadata(db, actor, str(document_id), body)
+
+
+@app.post("/api/v1/position-quality-links/{link_id}/status")
+def change_quality_link_status(
+    link_id: UUID,
+    body: s.SetQualityLinkStatus,
+    actor: Actor = Depends(authenticate),
+    db: Session = Depends(get_db),
+) -> dict[str, object]:
+    link = set_quality_link_status(db, actor, str(link_id), body)
+    return next(
+        row
+        for row in position_documents(db, [link.position_id])[link.position_id]
+        if row["link_id"] == link.id
+    )
+
+
+@app.get("/api/v1/position-rule-sets")
+def list_position_rule_sets(
+    project_id: UUID,
+    actor: Actor = Depends(authenticate),
+    db: Session = Depends(get_db),
+) -> dict[str, object]:
+    require_project_access(db, actor, str(project_id))
+    active = active_rules(db, str(project_id))
+    return {
+        "active_id": active.id if active else None,
+        "items": [
+            rule_set_view(row)
+            for row in db.scalars(
+                select(PositionRuleSet)
+                .where(
+                    PositionRuleSet.project_id == str(project_id),
+                )
+                .order_by(PositionRuleSet.version.desc())
+            )
+        ],
+    }
+
+
+@app.post("/api/v1/position-rule-sets", status_code=201)
+def create_position_rule_set(
+    request: Request,
+    body: s.CreatePositionRuleSet,
+    actor: Actor = Depends(authenticate),
+    db: Session = Depends(get_db),
+) -> dict[str, object]:
+    require_project_access(db, actor, str(body.project_id))
+    if actor.principal != "owner_ui":
+        raise validation("Only the project owner can create rules")
+    digest = body_digest(body)
+    replay = replay_idempotent(db, actor, "position_rules", request, digest)
+    if replay:
+        result = db.get(PositionRuleSet, replay)
+        if result is None or result.project_id != str(body.project_id):
+            raise not_found("Rule set")
+    else:
+        result = create_rules(db, actor, body)
+        remember_idempotent(db, actor, "position_rules", request, digest, result.id)
+        db.commit()
+    return rule_set_view(result)
+
+
+@app.post("/api/v1/position-rule-sets/{rule_set_id}/approve")
+def approve_position_rule_set(
+    rule_set_id: UUID,
+    body: s.ApprovePositionRuleSet,
+    actor: Actor = Depends(authenticate),
+    db: Session = Depends(get_db),
+) -> dict[str, object]:
+    return rule_set_view(approve_rules(db, actor, str(rule_set_id), body))
+
+
+@app.post("/api/v1/project-material-positions/{position_id}/assess", status_code=201)
+def check_position_completeness(
+    request: Request,
+    position_id: UUID,
+    body: s.AssessPosition,
+    actor: Actor = Depends(authenticate),
+    db: Session = Depends(get_db),
+) -> dict[str, object]:
+    position = db.get(ProjectMaterialPosition, str(position_id))
+    if position is None:
+        raise not_found("Project material position")
+    require_project_access(db, actor, position.project_id)
+    if actor.principal != "owner_ui":
+        raise validation("Only the project owner can assess positions")
+    digest = hashlib.sha256(f"{position_id}:{body_digest(body)}".encode()).hexdigest()
+    replay = replay_idempotent(db, actor, "position_assess", request, digest)
+    if replay:
+        report = db.get(PositionAssessment, replay)
+        if report is None or report.position_id != str(position_id):
+            raise not_found("Position assessment")
+    else:
+        report = assess_position(db, actor, str(position_id), body)
+        remember_idempotent(db, actor, "position_assess", request, digest, report.id)
+        db.commit()
+    return assessment_view(db, report)
+
+
+@app.get("/api/v1/position-assessments/{assessment_id}")
+def get_position_assessment(
+    assessment_id: UUID,
+    actor: Actor = Depends(authenticate),
+    db: Session = Depends(get_db),
+) -> dict[str, object]:
+    report = db.get(PositionAssessment, str(assessment_id))
+    if report is None:
+        raise not_found("Position assessment")
+    require_project_access(db, actor, report.project_id)
+    return assessment_view(db, report)
 
 
 @app.get("/api/v1/quality-documents/{document_id}/file")

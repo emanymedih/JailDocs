@@ -58,8 +58,8 @@ POST `/staging/{id}/commit` требует `expected_staging_version`, прин�
 Скан без текстового слоя даёт `OCR_REQUIRED`. Через POST
 `/procurement-documents/manual-rows` владелец вводит строки с номером страницы,
 а приложение сохраняет actor/manual observations; несуществующую страницу
-отклоняет. Автоматический OCR и индикатор достаточности по правилам реального
-проекта относятся к следующим срезам.
+отклоняет. Автоматический OCR остаётся следующим блоком; правила и индикатор
+позиции реализованы в 0006, см. ниже.
 
 Первый срез B03 добавил `POST /project-material-positions/{id}/documents`
 для привязки upload как candidate, `POST /position-quality-links/{id}/review`
@@ -69,7 +69,7 @@ POST `/staging/{id}/commit` требует `expected_staging_version`, прин�
 принимает include_candidates и Idempotency-Key; `GET /exports/{id}` и `/file`
 отдают manifest и ZIP. Исходный УПД в ZIP позиции не включается. Индикатор
 показывает отсутствие файлов, candidate либо отсутствие проектных правил;
-статус достаточности ожидает D07/RuleSet.
+второй блок B03 добавляет самостоятельный completeness по RuleSet (ниже).
 
 API привязан к loopback, проверяет Host, локальный bearer token,
 Origin и ProjectAccess. Первый token создаётся в app_data/config/session.token;
@@ -100,3 +100,35 @@ NOT_IMPLEMENTED. 403 обозначает отсутствие права, 404 �
   путём; абсолютные пути в ответах API не выдаются.
 - Состояния job: queued/running/needs_review/committed/failed/canceled.
 - В `GET /upload-batches/{id}`: `items[].reused`, `reused_count`.
+
+## B03: правила и оценки позиции (0006)
+
+`GET /position-rule-sets?project_id=` возвращает версии и active_id;
+`POST /position-rule-sets` сохраняет новый immutable черновик или учебную версию.
+Правила имеют rule_id, описание, селекторы вида/группы/изготовителя,
+accepted_categories, relation_scope, date_policy, required_fields,
+required_attachment_count, missing/unknown severity и enabled.
+`POST /position-rule-sets/{id}/approve` требует expected_version и approval_basis;
+доступен owner_ui. Учебный набор не утверждается как рабочий, старая версия
+не может заменить более новую действующую. Редактирование — через новую версию.
+
+`POST /project-material-positions/{id}/assess` принимает необязательные
+reference_interval {start,end} и demo_rule_set_id. Без них использует текущую дату
+и действующие рабочие правила проекта. `GET /position-assessments/{id}` возвращает
+сохранённую оценку, source_versions, findings, даты, mode и вычисляемый stale.
+Реестр позиции возвращает completeness текущей рабочей проверки; исторические
+и учебные оценки не подменяют его. Создание правил/оценок поддерживает
+Idempotency-Key. В этих операциях результат и ключ фиксируются атомарно.
+
+`PATCH /quality-documents/{id}/metadata`: expected_version, fields (полный набор
+метаданных, пропущенные значения становятся null), evidence_basis. Возвращает
+версию и provenance. Связи confirmed этого документа возвращаются в candidate.
+`POST /position-quality-links/{id}/status`: expected_version, candidate/rejected,
+reason; сохраняет ReviewEvent. Attach дополнен relation_scope series/system/other.
+Серийное подтверждение при известном material_id сохраняет MaterialQualityLink.
+
+Индикатор sufficient требует проверенной идентичности, утверждённой рабочей
+версии и отсутствия findings. Demo даёт demo_ok/demo_incomplete; draft рабочей
+версии не участвует. batch или обязательные приложения пока дают BLOCKER
+REQUIREMENT_NOT_SUPPORTED. Пустое покрытие правил даёт NO_APPLICABLE_RULES.
+Изменение данных/даты/правил возвращает state=stale и сохраняет assessed_state.

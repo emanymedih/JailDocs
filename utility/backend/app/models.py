@@ -1,10 +1,11 @@
 """Persistence models. Source bytes and audit events are append-only (migration triggers)."""
 
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from uuid import uuid4
 
 from sqlalchemy import (
     Boolean,
+    Date,
     Float,
     ForeignKey,
     Index,
@@ -405,12 +406,8 @@ class ProjectMaterialPosition(Base):
     )
     display_name: Mapped[str] = mapped_column(Text, nullable=False)
     kind: Mapped[str] = mapped_column(String(20), nullable=False, default="unknown")
-    material_id: Mapped[str | None] = mapped_column(
-        ForeignKey("materials.id", ondelete="RESTRICT")
-    )
-    review_status: Mapped[str] = mapped_column(
-        String(24), nullable=False, default="needs_review"
-    )
+    material_id: Mapped[str | None] = mapped_column(ForeignKey("materials.id", ondelete="RESTRICT"))
+    review_status: Mapped[str] = mapped_column(String(24), nullable=False, default="needs_review")
     provenance_map: Mapped[str] = mapped_column(Text, nullable=False, default="{}")
     row_version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=now_utc)
@@ -431,11 +428,20 @@ class QualityDocument(Base):
     blob_id: Mapped[str] = mapped_column(ForeignKey("blobs.id", ondelete="RESTRICT"))
     official_title: Mapped[str | None] = mapped_column(Text)
     internal_category: Mapped[str] = mapped_column(String(32), nullable=False, default="other")
-    review_status: Mapped[str] = mapped_column(
-        String(24), nullable=False, default="needs_review"
-    )
+    review_status: Mapped[str] = mapped_column(String(24), nullable=False, default="needs_review")
     title_review_event_id: Mapped[str | None] = mapped_column(
         ForeignKey("review_events.id", ondelete="RESTRICT")
+    )
+    document_number: Mapped[str | None] = mapped_column(String(240))
+    issue_date: Mapped[date | None] = mapped_column(Date)
+    valid_from: Mapped[date | None] = mapped_column(Date)
+    valid_to: Mapped[date | None] = mapped_column(Date)
+    issuer: Mapped[str | None] = mapped_column(Text)
+    manufacturer: Mapped[str | None] = mapped_column(Text)
+    scope_text: Mapped[str | None] = mapped_column(Text)
+    row_version: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default="1")
+    provenance_map: Mapped[str] = mapped_column(
+        Text, nullable=False, default="{}", server_default="{}"
     )
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=now_utc)
 
@@ -505,3 +511,66 @@ class OutboxEvent(Base):
     job_id: Mapped[str] = mapped_column(ForeignKey("jobs.id", ondelete="RESTRICT"), unique=True)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=now_utc)
     delivered: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+
+
+class MaterialQualityLink(Base):
+    __tablename__ = "material_quality_links"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    project_id: Mapped[str] = mapped_column(ForeignKey("projects.id", ondelete="RESTRICT"))
+    material_id: Mapped[str] = mapped_column(ForeignKey("materials.id", ondelete="RESTRICT"))
+    quality_document_id: Mapped[str] = mapped_column(
+        ForeignKey("quality_documents.id", ondelete="RESTRICT")
+    )
+    relation_scope: Mapped[str] = mapped_column(String(24), default="series")
+    status: Mapped[str] = mapped_column(String(24), default="candidate")
+    evidence_basis: Mapped[str] = mapped_column(Text)
+    review_event_id: Mapped[str] = mapped_column(
+        ForeignKey("review_events.id", ondelete="RESTRICT")
+    )
+    row_version: Mapped[int] = mapped_column(Integer, default=1)
+    __table_args__ = (UniqueConstraint("material_id", "quality_document_id", "relation_scope"),)
+
+
+class PositionRuleSet(Base):
+    """Immutable rule content; approval activates a new project version."""
+
+    __tablename__ = "position_rule_sets"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    project_id: Mapped[str] = mapped_column(
+        ForeignKey("projects.id", ondelete="RESTRICT"), index=True
+    )
+    version: Mapped[int] = mapped_column(Integer)
+    name: Mapped[str] = mapped_column(String(240))
+    mode: Mapped[str] = mapped_column(String(16))
+    review_status: Mapped[str] = mapped_column(String(24), default="draft")
+    rules_json: Mapped[str] = mapped_column(Text)
+    created_by: Mapped[str] = mapped_column(ForeignKey("actors.id", ondelete="RESTRICT"))
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=now_utc)
+    approved_by: Mapped[str | None] = mapped_column(ForeignKey("actors.id", ondelete="RESTRICT"))
+    approved_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    approval_basis: Mapped[str | None] = mapped_column(Text)
+    __table_args__ = (UniqueConstraint("project_id", "version"),)
+
+
+class PositionAssessment(Base):
+    """Append-only result with a fingerprint of all evaluated inputs."""
+
+    __tablename__ = "position_assessments"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    project_id: Mapped[str] = mapped_column(ForeignKey("projects.id", ondelete="RESTRICT"))
+    position_id: Mapped[str] = mapped_column(
+        ForeignKey("project_material_positions.id", ondelete="RESTRICT"), index=True
+    )
+    rule_set_id: Mapped[str | None] = mapped_column(
+        ForeignKey("position_rule_sets.id", ondelete="RESTRICT")
+    )
+    reference_start: Mapped[date] = mapped_column(Date)
+    reference_end: Mapped[date] = mapped_column(Date)
+    date_mode: Mapped[str] = mapped_column(String(16))
+    inputs_hash: Mapped[str] = mapped_column(String(64))
+    source_versions_json: Mapped[str] = mapped_column(Text)
+    findings_json: Mapped[str] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(String(16))
+    state: Mapped[str] = mapped_column(String(32))
+    created_by: Mapped[str] = mapped_column(ForeignKey("actors.id", ondelete="RESTRICT"))
+    checked_at: Mapped[datetime] = mapped_column(UTCDateTime, default=now_utc)

@@ -2,3 +2,20 @@
 .catalog-select{margin-top:16px}.catalog{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:18px;margin-top:18px}.catalog>div{display:grid;align-content:start;justify-items:start;gap:9px}.catalog small{font-size:12px}summary{font-weight:700;cursor:pointer}@media(max-width:700px){.catalog{grid-template-columns:1fr}.row{align-items:stretch;flex-direction:column}}
 .procurement-row{align-items:flex-start}.procurement-row>div{align-self:center}.procurement-row label{min-width:min(48%,320px)}.procurement-row label span{color:#718079;font-weight:400}.error-text{color:#9e3e31}.review-accept{display:flex;align-items:center;gap:9px;margin:18px 0}.review-accept input{width:17px;height:17px;accent-color:#276344}
 .quality-link{border:1px solid #e2ebe4;border-radius:10px;padding:12px;margin:8px 0;display:grid;gap:8px}.quality-review{display:grid;gap:12px}.quality-review label{width:100%;min-width:0}.quality-review button,.quality-link button{justify-self:start}
+
+.rules-panel p, .metadata-editor p, .assessment p { max-width: 75ch; }
+.rule-version, .rule-editor { margin: 14px 0; padding: 16px; border: 1px solid #d9e1eb; border-radius: 8px; }
+.rule-version summary, .assessment summary, .metadata-editor summary { cursor: pointer; }
+.rule-editor label, .quality-review label, .metadata-editor label { display: flex; flex-direction: column; gap: 5px; margin-bottom: 10px; }
+.checks { display: flex; flex-wrap: wrap; gap: 12px; margin-bottom: 16px; }
+.checkbox { display: flex !important; flex-direction: row !important; align-items: center; gap: 7px; }
+.checkbox input { width: auto; }
+.metadata-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 12px; }
+.assessment { background: #f1f5fa; border-radius: 8px; padding: 12px; margin: 12px 0; }
+.assessment-state { display: block; color: #545e70; }
+.state-sufficient { color: #17643b; }
+.state-insufficient, .state-stale, .state-demo_incomplete { color: #875100; }
+.findings li { margin: 10px 0; }
+.findings span, .findings small, .rule-version small { display: block; }
+.metadata-editor { margin: 12px 0; }
+.rule-editor input, .rules-panel input { max-width: 100%; }

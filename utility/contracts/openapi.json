@@ -1,9 +1,69 @@
 {
   "components": {
     "schemas": {
+      "ApprovePositionRuleSet": {
+        "additionalProperties": false,
+        "properties": {
+          "approval_basis": {
+            "minLength": 1,
+            "title": "Approval Basis",
+            "type": "string"
+          },
+          "expected_version": {
+            "minimum": 1.0,
+            "title": "Expected Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "expected_version",
+          "approval_basis"
+        ],
+        "title": "ApprovePositionRuleSet",
+        "type": "object"
+      },
+      "AssessPosition": {
+        "additionalProperties": false,
+        "properties": {
+          "demo_rule_set_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Demo Rule Set Id"
+          },
+          "reference_interval": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DateRange"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "title": "AssessPosition",
+        "type": "object"
+      },
       "AttachPositionDocument": {
         "additionalProperties": false,
         "properties": {
+          "relation_scope": {
+            "default": "series",
+            "enum": [
+              "series",
+              "system",
+              "other"
+            ],
+            "title": "Relation Scope",
+            "type": "string"
+          },
           "upload_id": {
             "format": "uuid",
             "title": "Upload Id",
@@ -281,6 +341,47 @@
           "name"
         ],
         "title": "CreateMaterial",
+        "type": "object"
+      },
+      "CreatePositionRuleSet": {
+        "additionalProperties": false,
+        "properties": {
+          "mode": {
+            "default": "project",
+            "enum": [
+              "demo",
+              "project"
+            ],
+            "title": "Mode",
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 240,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "project_id": {
+            "format": "uuid",
+            "title": "Project Id",
+            "type": "string"
+          },
+          "rules": {
+            "items": {
+              "$ref": "#/components/schemas/PositionRule"
+            },
+            "maxItems": 100,
+            "minItems": 1,
+            "title": "Rules",
+            "type": "array"
+          }
+        },
+        "required": [
+          "project_id",
+          "name",
+          "rules"
+        ],
+        "title": "CreatePositionRuleSet",
         "type": "object"
       },
       "CreateProject": {
@@ -732,6 +833,146 @@
         "title": "ParseProcurement",
         "type": "object"
       },
+      "PositionRule": {
+        "additionalProperties": false,
+        "properties": {
+          "accepted_categories": {
+            "items": {
+              "enum": [
+                "certificate",
+                "declaration",
+                "passport",
+                "quality_passport",
+                "information_letter",
+                "refusal_letter",
+                "sgr",
+                "technical_description",
+                "other"
+              ],
+              "type": "string"
+            },
+            "maxItems": 9,
+            "minItems": 1,
+            "title": "Accepted Categories",
+            "type": "array"
+          },
+          "date_policy": {
+            "default": "reference_interval",
+            "enum": [
+              "ignore",
+              "reference_interval"
+            ],
+            "title": "Date Policy",
+            "type": "string"
+          },
+          "description": {
+            "minLength": 1,
+            "title": "Description",
+            "type": "string"
+          },
+          "enabled": {
+            "default": true,
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "manufacturer": {
+            "anyOf": [
+              {
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Manufacturer"
+          },
+          "material_group": {
+            "anyOf": [
+              {
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Material Group"
+          },
+          "missing_severity": {
+            "default": "BLOCKER",
+            "enum": [
+              "WARNING",
+              "BLOCKER"
+            ],
+            "title": "Missing Severity",
+            "type": "string"
+          },
+          "position_kind": {
+            "default": "any",
+            "enum": [
+              "any",
+              "material",
+              "equipment"
+            ],
+            "title": "Position Kind",
+            "type": "string"
+          },
+          "relation_scope": {
+            "default": "series",
+            "enum": [
+              "series",
+              "batch",
+              "system",
+              "other"
+            ],
+            "title": "Relation Scope",
+            "type": "string"
+          },
+          "required_attachment_count": {
+            "default": 0,
+            "maximum": 100.0,
+            "minimum": 0.0,
+            "title": "Required Attachment Count",
+            "type": "integer"
+          },
+          "required_fields": {
+            "items": {
+              "enum": [
+                "document_number",
+                "issue_date",
+                "issuer",
+                "manufacturer",
+                "scope_text"
+              ],
+              "type": "string"
+            },
+            "title": "Required Fields",
+            "type": "array"
+          },
+          "rule_id": {
+            "pattern": "^[A-Za-z0-9_-]{1,80}$",
+            "title": "Rule Id",
+            "type": "string"
+          },
+          "unknown_severity": {
+            "default": "BLOCKER",
+            "enum": [
+              "WARNING",
+              "BLOCKER"
+            ],
+            "title": "Unknown Severity",
+            "type": "string"
+          }
+        },
+        "required": [
+          "rule_id",
+          "description",
+          "accepted_categories"
+        ],
+        "title": "PositionRule",
+        "type": "object"
+      },
       "PrepareWorkUpload": {
         "additionalProperties": false,
         "properties": {
@@ -771,6 +1012,97 @@
           "size_bytes"
         ],
         "title": "PrepareWorkUpload",
+        "type": "object"
+      },
+      "QualityMetadata": {
+        "additionalProperties": false,
+        "properties": {
+          "document_number": {
+            "anyOf": [
+              {
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Document Number"
+          },
+          "issue_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Issue Date"
+          },
+          "issuer": {
+            "anyOf": [
+              {
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Issuer"
+          },
+          "manufacturer": {
+            "anyOf": [
+              {
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Manufacturer"
+          },
+          "scope_text": {
+            "anyOf": [
+              {
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scope Text"
+          },
+          "valid_from": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Valid From"
+          },
+          "valid_to": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Valid To"
+          }
+        },
+        "title": "QualityMetadata",
         "type": "object"
       },
       "ReviewPositionDocument": {
@@ -814,6 +1146,31 @@
           "evidence_basis"
         ],
         "title": "ReviewPositionDocument",
+        "type": "object"
+      },
+      "ReviewQualityMetadata": {
+        "additionalProperties": false,
+        "properties": {
+          "evidence_basis": {
+            "minLength": 1,
+            "title": "Evidence Basis",
+            "type": "string"
+          },
+          "expected_version": {
+            "minimum": 1.0,
+            "title": "Expected Version",
+            "type": "integer"
+          },
+          "fields": {
+            "$ref": "#/components/schemas/QualityMetadata"
+          }
+        },
+        "required": [
+          "expected_version",
+          "fields",
+          "evidence_basis"
+        ],
+        "title": "ReviewQualityMetadata",
         "type": "object"
       },
       "SearchFilters": {
@@ -933,6 +1290,36 @@
           "expected_version"
         ],
         "title": "SetPositionKind",
+        "type": "object"
+      },
+      "SetQualityLinkStatus": {
+        "additionalProperties": false,
+        "properties": {
+          "expected_version": {
+            "minimum": 1.0,
+            "title": "Expected Version",
+            "type": "integer"
+          },
+          "reason": {
+            "minLength": 1,
+            "title": "Reason",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "candidate",
+              "rejected"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "expected_version",
+          "status",
+          "reason"
+        ],
+        "title": "SetQualityLinkStatus",
         "type": "object"
       }
     }
@@ -1651,6 +2038,64 @@
         "summary": "Read Material"
       }
     },
+    "/api/v1/position-assessments/{assessment_id}": {
+      "get": {
+        "operationId": "get_position_assessment_api_v1_position_assessments__assessment_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "assessment_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Assessment Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Position Assessment Api V1 Position Assessments  Assessment Id  Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          }
+        },
+        "summary": "Get Position Assessment"
+      }
+    },
     "/api/v1/position-quality-links/{link_id}/review": {
       "post": {
         "operationId": "review_quality_link_api_v1_position_quality_links__link_id__review_post",
@@ -1717,6 +2162,256 @@
           }
         },
         "summary": "Review Quality Link"
+      }
+    },
+    "/api/v1/position-quality-links/{link_id}/status": {
+      "post": {
+        "operationId": "change_quality_link_status_api_v1_position_quality_links__link_id__status_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "link_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Link Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetQualityLinkStatus"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Change Quality Link Status Api V1 Position Quality Links  Link Id  Status Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          }
+        },
+        "summary": "Change Quality Link Status"
+      }
+    },
+    "/api/v1/position-rule-sets": {
+      "get": {
+        "operationId": "list_position_rule_sets_api_v1_position_rule_sets_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response List Position Rule Sets Api V1 Position Rule Sets Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          }
+        },
+        "summary": "List Position Rule Sets"
+      },
+      "post": {
+        "operationId": "create_position_rule_set_api_v1_position_rule_sets_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreatePositionRuleSet"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Create Position Rule Set Api V1 Position Rule Sets Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          }
+        },
+        "summary": "Create Position Rule Set"
+      }
+    },
+    "/api/v1/position-rule-sets/{rule_set_id}/approve": {
+      "post": {
+        "operationId": "approve_position_rule_set_api_v1_position_rule_sets__rule_set_id__approve_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "rule_set_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Rule Set Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApprovePositionRuleSet"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Approve Position Rule Set Api V1 Position Rule Sets  Rule Set Id  Approve Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          }
+        },
+        "summary": "Approve Position Rule Set"
       }
     },
     "/api/v1/procurement-documents/manual-rows": {
@@ -2132,6 +2827,74 @@
         "summary": "Classify Project Material Position"
       }
     },
+    "/api/v1/project-material-positions/{position_id}/assess": {
+      "post": {
+        "operationId": "check_position_completeness_api_v1_project_material_positions__position_id__assess_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "position_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Position Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AssessPosition"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Check Position Completeness Api V1 Project Material Positions  Position Id  Assess Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          }
+        },
+        "summary": "Check Position Completeness"
+      }
+    },
     "/api/v1/project-material-positions/{position_id}/documents": {
       "post": {
         "operationId": "attach_position_document_api_v1_project_material_positions__position_id__documents_post",
@@ -2431,6 +3194,74 @@
           }
         },
         "summary": "Open Quality Source"
+      }
+    },
+    "/api/v1/quality-documents/{document_id}/metadata": {
+      "patch": {
+        "operationId": "update_quality_metadata_api_v1_quality_documents__document_id__metadata_patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "document_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Document Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReviewQualityMetadata"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Update Quality Metadata Api V1 Quality Documents  Document Id  Metadata Patch",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          }
+        },
+        "summary": "Update Quality Metadata"
       }
     },
     "/api/v1/search": {

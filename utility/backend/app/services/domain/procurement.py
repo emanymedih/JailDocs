@@ -26,6 +26,7 @@ from app.models import (
     now_utc,
 )
 from app.security import require_project_access
+from app.services.domain.completeness import position_completeness
 from app.services.domain.quality import document_status, position_documents
 from app.services.procurement import (
     manual_pdf_rows,
@@ -620,6 +621,7 @@ def read_project_positions(db: Session, actor: Actor, project_id: str) -> list[d
             "documents": documents.get(position.id, []),
             "document_status": document_status(documents.get(position.id, []))[0],
             "document_status_label": document_status(documents.get(position.id, []))[1],
+            "completeness": position_completeness(db, position),
         }
         for position, item, document in rows
     ]

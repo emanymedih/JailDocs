@@ -2,16 +2,19 @@
 
 import hashlib
 import json
+from datetime import date
 from io import BytesIO
 from pathlib import Path
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
+from app import schemas as s
 from app.db import data_dir
 from app.errors import AppError, conflict, not_found, validation
 from app.models import (
     Actor,
     Blob,
     ImportComponent,
+    MaterialQualityLink,
     PositionExport,
     PositionQualityLink,
     ProcurementDocument,
@@ -50,6 +53,10 @@ def position_documents(db: Session, position_ids: list[str]) -> dict[str, list[d
                 "status": link.status,
                 "evidence_basis": link.evidence_basis,
                 "row_version": link.row_version,
+                "document_version": document.row_version,
+                "metadata": metadata_fields(document),
+                "metadata_provenance": json.loads(document.provenance_map),
+                "validity": quality_validity(document, date.today(), date.today()),
             }
         )
     for documents in result.values():
@@ -70,8 +77,10 @@ def document_status(documents: list[dict[str, object]]) -> tuple[str, str]:
 
 
 def attach_document(
-    db: Session, actor: Actor, position_id: str, upload_id: str
+    db: Session, actor: Actor, position_id: str, upload_id: str, relation_scope: str = "series"
 ) -> PositionQualityLink:
+    if relation_scope not in {"series", "system", "other"}:
+        raise validation("Batch applicability requires a typed supply lot link")
     position = db.get(ProjectMaterialPosition, position_id)
     if position is None:
         raise not_found("Project material position")
@@ -118,7 +127,7 @@ def attach_document(
         select(PositionQualityLink).where(
             PositionQualityLink.position_id == position_id,
             PositionQualityLink.quality_document_id == document.id,
-            PositionQualityLink.relation_scope == "series",
+            PositionQualityLink.relation_scope == relation_scope,
         )
     )
     if link is None:
@@ -126,7 +135,7 @@ def attach_document(
             project_id=position.project_id,
             position_id=position_id,
             quality_document_id=document.id,
-            relation_scope="series",
+            relation_scope=relation_scope,
             status="candidate",
         )
         db.add(link)
@@ -197,10 +206,36 @@ def review_position_document(
     document.review_status = "reviewed"
     if document.title_review_event_id is None:
         document.title_review_event_id = event.id
+    document.row_version += 1
     link.status = "confirmed"
     link.evidence_basis = evidence_basis
     link.review_event_id = event.id
     link.row_version += 1
+    position = db.get(ProjectMaterialPosition, link.position_id)
+    if link.relation_scope == "series" and position and position.material_id:
+        material_link = db.scalar(
+            select(MaterialQualityLink).where(
+                MaterialQualityLink.material_id == position.material_id,
+                MaterialQualityLink.quality_document_id == document.id,
+                MaterialQualityLink.relation_scope == "series",
+            )
+        )
+        if material_link is None:
+            material_link = MaterialQualityLink(
+                project_id=link.project_id,
+                material_id=position.material_id,
+                quality_document_id=document.id,
+                relation_scope="series",
+                evidence_basis=evidence_basis,
+                review_event_id=event.id,
+                status="confirmed",
+            )
+            db.add(material_link)
+        else:
+            material_link.status = "confirmed"
+            material_link.evidence_basis = evidence_basis
+            material_link.review_event_id = event.id
+            material_link.row_version += 1
     db.commit()
     db.refresh(link)
     return link
@@ -283,6 +318,9 @@ def build_position_export(
                 "status": link.status,
                 "official_title": document.official_title,
                 "category": document.internal_category,
+                "document_version": document.row_version,
+                "relation_scope": link.relation_scope,
+                "metadata": metadata_fields(document),
                 "filename": archive_path,
                 "sha256": blob.sha256,
                 "evidence_basis": link.evidence_basis,
@@ -316,3 +354,145 @@ def build_position_export(
     db.add(export)
     db.flush()
     return export
+
+
+def metadata_fields(document: QualityDocument) -> dict[str, str | None]:
+    return {
+        name: value.isoformat() if isinstance(value, date) else value
+        for name in s.QualityMetadata.model_fields
+        for value in [getattr(document, name)]
+    }
+
+
+def quality_validity(document: QualityDocument, start: date, end: date) -> str:
+    """Both interval boundaries must be covered; absent bounds remain unknown."""
+    if document.valid_from and document.valid_from > start:
+        return "future"
+    if document.valid_to and document.valid_to < end:
+        return "expired"
+    if document.valid_from is None or document.valid_to is None:
+        return "unknown"
+    return "valid"
+
+
+def quality_review_event(
+    db: Session,
+    actor: Actor,
+    document: QualityDocument,
+    action: str,
+    subject_type: str,
+    subject_id: str,
+    expected_version: int,
+    reason: str,
+) -> ReviewEvent:
+    require_project_access(db, actor, document.project_id)
+    if actor.principal != "owner_ui":
+        raise validation("Only the project owner can review quality records")
+    staging = db.scalar(select(Staging).where(Staging.component_id == document.component_id))
+    if staging is None:
+        raise not_found("Quality staging")
+    event = ReviewEvent(
+        project_id=document.project_id,
+        staging_id=staging.id,
+        actor_id=actor.id,
+        principal=actor.principal,
+        action=action,
+        subject_type=subject_type,
+        subject_id=subject_id,
+        accepted_observation_ids_json="[]",
+        expected_version=expected_version,
+        reason=reason,
+    )
+    db.add(event)
+    db.flush()
+    return event
+
+
+def review_quality_metadata(
+    db: Session,
+    actor: Actor,
+    document_id: str,
+    body: s.ReviewQualityMetadata,
+) -> dict[str, object]:
+    document = db.get(QualityDocument, document_id)
+    if document is None:
+        raise not_found("Quality document")
+    require_project_access(db, actor, document.project_id)
+    if document.row_version != body.expected_version:
+        raise conflict("Quality document version has changed", "VERSION_CONFLICT")
+    event = quality_review_event(
+        db,
+        actor,
+        document,
+        "quality_metadata_review",
+        "quality_document",
+        document.id,
+        body.expected_version,
+        body.model_dump_json(),
+    )
+    provenance = json.loads(document.provenance_map)
+    for name, value in body.fields.model_dump().items():
+        setattr(document, name, value)
+        provenance[name] = {
+            "review_event_id": event.id,
+            "method": "manual",
+            "missing_reason": "not_provided" if value is None else None,
+        }
+    document.provenance_map = json.dumps(provenance, ensure_ascii=False)
+    document.row_version += 1
+    # Changed scope/dates can affect every previously confirmed position of this source.
+    for link in db.scalars(
+        select(PositionQualityLink).where(
+            PositionQualityLink.quality_document_id == document.id,
+            PositionQualityLink.status == "confirmed",
+        )
+    ):
+        link.status = "candidate"
+        link.row_version += 1
+    for material_link in db.scalars(
+        select(MaterialQualityLink).where(
+            MaterialQualityLink.quality_document_id == document.id,
+            MaterialQualityLink.status == "confirmed",
+        )
+    ):
+        material_link.status = "candidate"
+        material_link.row_version += 1
+    db.commit()
+    return {
+        "id": document.id,
+        "row_version": document.row_version,
+        "metadata": metadata_fields(document),
+        "provenance": provenance,
+    }
+
+
+def set_quality_link_status(
+    db: Session,
+    actor: Actor,
+    link_id: str,
+    body: s.SetQualityLinkStatus,
+) -> PositionQualityLink:
+    link = db.get(PositionQualityLink, link_id)
+    if link is None:
+        raise not_found("Position quality link")
+    require_project_access(db, actor, link.project_id)
+    if link.row_version != body.expected_version:
+        raise conflict("Quality link version has changed", "VERSION_CONFLICT")
+    document = db.get(QualityDocument, link.quality_document_id)
+    if document is None:
+        raise not_found("Quality document")
+    event = quality_review_event(
+        db,
+        actor,
+        document,
+        "quality_link_status",
+        "position_quality_link",
+        link.id,
+        body.expected_version,
+        body.model_dump_json(),
+    )
+    link.status = body.status
+    link.review_event_id = event.id
+    link.row_version += 1
+    db.commit()
+    return link

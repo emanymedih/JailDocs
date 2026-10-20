@@ -236,6 +236,7 @@ class SetPositionKind(Contract):
 
 class AttachPositionDocument(Contract):
     upload_id: UUID
+    relation_scope: Literal["series", "system", "other"] = "series"
 
 
 class ReviewPositionDocument(Contract):
@@ -310,3 +311,93 @@ class Health(Contract):
     stage: Literal[2] = 2
     spec_version: Literal["1.4"] = "1.4"
     persistence_enabled: Literal[True] = True
+
+
+QualityCategory = Literal[
+    "certificate",
+    "declaration",
+    "passport",
+    "quality_passport",
+    "information_letter",
+    "refusal_letter",
+    "sgr",
+    "technical_description",
+    "other",
+]
+
+
+class QualityMetadata(Contract):
+    document_number: Text | None = None
+    issue_date: date | None = None
+    valid_from: date | None = None
+    valid_to: date | None = None
+    issuer: Text | None = None
+    manufacturer: Text | None = None
+    scope_text: Text | None = None
+
+    @model_validator(mode="after")
+    def date_order(self) -> Self:
+        if self.valid_from and self.valid_to and self.valid_from > self.valid_to:
+            raise ValueError("valid_from must be on or before valid_to")
+        return self
+
+
+class ReviewQualityMetadata(Contract):
+    expected_version: Version
+    fields: QualityMetadata
+    evidence_basis: Text
+
+
+class SetQualityLinkStatus(Contract):
+    expected_version: Version
+    status: Literal["candidate", "rejected"]
+    reason: Text
+
+
+class PositionRule(Contract):
+    rule_id: Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]{1,80}$")]
+    description: Text
+    position_kind: Literal["any", "material", "equipment"] = "any"
+    material_group: Text | None = None
+    manufacturer: Text | None = None
+    accepted_categories: Annotated[list[QualityCategory], Field(min_length=1, max_length=9)]
+    relation_scope: Literal["series", "batch", "system", "other"] = "series"
+    date_policy: Literal["ignore", "reference_interval"] = "reference_interval"
+    required_fields: list[
+        Literal[
+            "document_number",
+            "issue_date",
+            "issuer",
+            "manufacturer",
+            "scope_text",
+        ]
+    ] = Field(default_factory=list)
+    required_attachment_count: Annotated[int, Field(strict=True, ge=0, le=100)] = 0
+    missing_severity: Literal["WARNING", "BLOCKER"] = "BLOCKER"
+    unknown_severity: Literal["WARNING", "BLOCKER"] = "BLOCKER"
+    enabled: bool = True
+
+
+class CreatePositionRuleSet(Contract):
+    project_id: UUID
+    name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=240)]
+    mode: Literal["demo", "project"] = "project"
+    rules: Annotated[list[PositionRule], Field(min_length=1, max_length=100)]
+
+    @model_validator(mode="after")
+    def unique_rules(self) -> Self:
+        if len({rule.rule_id for rule in self.rules}) != len(self.rules):
+            raise ValueError("rule_id must be unique in a version")
+        if not any(rule.enabled for rule in self.rules):
+            raise ValueError("at least one rule must be enabled")
+        return self
+
+
+class ApprovePositionRuleSet(Contract):
+    expected_version: Version
+    approval_basis: Text
+
+
+class AssessPosition(Contract):
+    reference_interval: DateRange | None = None
+    demo_rule_set_id: UUID | None = None

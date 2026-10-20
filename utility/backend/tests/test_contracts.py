@@ -40,8 +40,8 @@ def test_health_discloses_stage_and_persistence():
     with TestClient(app) as client:
         assert client.get("/api/v1/health").json() == {
             "status": "ready",
-            "stage": 2,
-            "spec_version": "1.4",
+            "stage": 3,
+            "spec_version": "1.5",
             "persistence_enabled": True,
         }
         if (ROOT / "frontend" / "dist" / "index.html").is_file():
