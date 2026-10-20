@@ -19,6 +19,7 @@ from app.schemas import (
     CreateUploadBatch,
     CreateWorkRevision,
     DateRange,
+    ErrorEnvelope,
     FindQualityDocuments,
     PrepareWorkUpload,
     Quantity,
@@ -81,6 +82,7 @@ def test_validation_error_does_not_echo_input():
             json={"secret": "sensitive"},
         )
     assert response.status_code == 422
+    ErrorEnvelope.model_validate(response.json())
     assert "sensitive" not in response.text
 
 

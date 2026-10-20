@@ -8,7 +8,7 @@ from datetime import timedelta
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from alembic import command
 from alembic.config import Config
@@ -18,6 +18,7 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session, selectinload
+from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from app import schemas as s
@@ -93,7 +94,12 @@ async def intake_worker() -> None:
             db.commit()
 
 
-app = FastAPI(title="JailDocs local API", version="0.1.0", lifespan=lifespan)
+app = FastAPI(
+    title="JailDocs local API",
+    version="0.1.0",
+    lifespan=lifespan,
+    responses={422: {"model": s.ErrorEnvelope}},
+)
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost", "testserver"])
 
 
@@ -110,7 +116,25 @@ async def local_origin_guard(request: Request, call_next: Any) -> Any:
 
 @app.exception_handler(RequestValidationError)
 async def validation_error(_request: Request, _exc: RequestValidationError) -> JSONResponse:
-    return JSONResponse(status_code=422, content={"detail": "Request violates its contract"})
+    envelope = s.ErrorEnvelope(
+        error=s.ErrorDetail(code="VALIDATION_ERROR", message="Request violates its contract"),
+        request_id=uuid4(),
+    )
+    return JSONResponse(status_code=422, content=envelope.model_dump(mode="json"))
+
+
+@app.exception_handler(StarletteHTTPException)
+async def http_error(_request: Request, exc: StarletteHTTPException) -> JSONResponse:
+    codes = {
+        401: ("UNAUTHORIZED", "A valid local session is required"),
+        403: ("FORBIDDEN", "Request is not allowed"),
+        404: ("NOT_FOUND", "Requested item was not found"),
+        409: ("CONFLICT", "Request conflicts with the current item state"),
+        422: ("VALIDATION_ERROR", "Request violates its contract"),
+    }
+    code, message = codes.get(exc.status_code, ("REQUEST_ERROR", "Request could not be completed"))
+    envelope = s.ErrorEnvelope(error=s.ErrorDetail(code=code, message=message), request_id=uuid4())
+    return JSONResponse(status_code=exc.status_code, content=envelope.model_dump(mode="json"))
 
 
 @app.get("/api/v1/health")
