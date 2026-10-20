@@ -56,6 +56,7 @@ def test_upload_batch_requires_session_and_valid_project_scope():
             "/api/v1/upload-batches",
             json={
                 "project_id": str(uuid4()),
+                "default_zone_id": str(uuid4()),
                 "items": [{"client_item_key": "1", "display_name": "УПД.pdf"}],
             },
         )
@@ -66,10 +67,93 @@ def test_upload_batch_requires_session_and_valid_project_scope():
             headers=headers,
             json={
                 "project_id": str(uuid4()),
+                "default_zone_id": str(uuid4()),
                 "items": [{"client_item_key": "1", "display_name": "УПД.pdf"}],
             },
         )
     assert denied.status_code == 404
+
+
+def test_catalogs_are_project_scoped_and_upload_requires_zone():
+    with TestClient(app) as client:
+        headers = {"Authorization": f"Bearer {token()}"}
+        project = client.post(
+            "/api/v1/projects", headers=headers, json={"name": "Каталог проекта"}
+        ).json()
+        other_project = client.post(
+            "/api/v1/projects", headers=headers, json={"name": "Другой проект"}
+        ).json()
+        zone_response = client.post(
+            "/api/v1/zones",
+            headers=headers,
+            json={"project_id": project["id"], "name": "Секция А"},
+        )
+        assert zone_response.status_code == 201
+        zone = zone_response.json()
+        assert client.get(f"/api/v1/zones/{zone['id']}", headers=headers).json() == zone
+        assert client.get(
+            f"/api/v1/zones?project_id={project['id']}", headers=headers
+        ).json() == [zone]
+        assert client.get(
+            f"/api/v1/zones?project_id={other_project['id']}", headers=headers
+        ).json() == []
+        assert client.post(
+            "/api/v1/zones",
+            headers=headers,
+            json={"project_id": other_project["id"], "name": "Секция А"},
+        ).status_code == 201
+        assert client.post(
+            "/api/v1/upload-batches",
+            headers=headers,
+            json={
+                "project_id": project["id"],
+                "items": [{"client_item_key": "no-zone", "display_name": "УПД.pdf"}],
+            },
+        ).status_code == 422
+        assert client.post(
+            "/api/v1/upload-batches",
+            headers=headers,
+            json={
+                "project_id": project["id"],
+                "default_zone_id": str(uuid4()),
+                "items": [{"client_item_key": "wrong-zone", "display_name": "УПД.pdf"}],
+            },
+        ).status_code == 422
+
+
+def test_crew_material_and_unit_catalog_routes():
+    with TestClient(app) as client:
+        headers = {"Authorization": f"Bearer {token()}"}
+        project = client.post(
+            "/api/v1/projects", headers=headers, json={"name": "Справочники"}
+        ).json()
+        for path, name in (("crews", "Монтажники"), ("materials", "Кабель FRLS")):
+            created = client.post(
+                f"/api/v1/{path}",
+                headers=headers,
+                json={"project_id": project["id"], "name": name},
+            )
+            assert created.status_code == 201
+            row = created.json()
+            assert client.get(f"/api/v1/{path}/{row['id']}", headers=headers).json() == row
+            assert client.get(
+                f"/api/v1/{path}?project_id={project['id']}", headers=headers
+            ).json() == [row]
+
+        units = client.get("/api/v1/units", headers=headers)
+        assert units.status_code == 200
+        assert {unit["code"] for unit in units.json()} >= {"m", "pcs", "pack", "set"}
+        created_unit = client.post(
+            "/api/v1/units",
+            headers=headers,
+            json={"code": "box", "name": "кор.", "dimension": "count", "allowed_scale": 0},
+        )
+        assert created_unit.status_code == 201
+        assert client.get(
+            f"/api/v1/units/{created_unit.json()['id']}", headers=headers
+        ).json() == created_unit.json()
+        with sqlite3.connect(Path(TEST_DATA) / "jaildocs.sqlite3") as connection:
+            connection.execute("DELETE FROM units WHERE id = ?", (created_unit.json()["id"],))
 
 
 def test_validation_error_does_not_echo_input():
@@ -91,6 +175,7 @@ def test_project_scope_and_unique_batch_item_required():
         CreateUploadBatch.model_validate(
             {
                 "project_id": str(uuid4()),
+                "default_zone_id": str(uuid4()),
                 "items": [{"client_item_key": "same", "display_name": "a.pdf"}] * 2,
             }
         )
@@ -165,6 +250,11 @@ def test_upload_deduplicates_bytes_and_persists_project_scoped_records():
         project = client.post(
             "/api/v1/projects", headers=headers, json={"name": "ЦВСИГ — АБК"}
         ).json()
+        zone = client.post(
+            "/api/v1/zones",
+            headers=headers,
+            json={"project_id": project["id"], "name": "АБК"},
+        ).json()
         items = [
             {"client_item_key": "first", "display_name": "УПД № 7.pdf"},
             {"client_item_key": "repeat", "display_name": "копия УПД.pdf"},
@@ -173,7 +263,7 @@ def test_upload_deduplicates_bytes_and_persists_project_scoped_records():
         batch = client.post(
             "/api/v1/upload-batches",
             headers=headers,
-            json={"project_id": project["id"], "items": items},
+            json={"project_id": project["id"], "default_zone_id": zone["id"], "items": items},
         ).json()
         one = client.post(
             f"/api/v1/uploads?batch_id={batch['id']}&client_item_key=first",

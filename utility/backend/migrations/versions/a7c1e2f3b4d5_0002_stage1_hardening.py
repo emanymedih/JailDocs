@@ -131,6 +131,19 @@ def upgrade() -> None:
         "DELETE FROM import_components WHERE id NOT IN (SELECT MIN(id) FROM import_components "
         "GROUP BY project_id, blob_id, kind, component_key)"
     )
+    missing_blob = op.get_bind().scalar(
+        sa.text("SELECT COUNT(*) FROM import_components WHERE blob_id IS NULL")
+    )
+    if missing_blob:
+        raise RuntimeError("Cannot harden import_components: a source blob could not be resolved")
+    # SQLite cannot add NOT NULL plus a foreign key in one ALTER. Rebuild after backfill so
+    # fresh databases and databases populated at 0001 enforce the same schema.
+    with op.batch_alter_table("import_components", recreate="always") as batch_op:
+        batch_op.alter_column(
+            "blob_id",
+            existing_type=sa.String(36),
+            nullable=False,
+        )
     op.execute("UPDATE jobs SET state = 'running' WHERE state = 'processing'")
     op.execute(
         "UPDATE upload_batch_items SET reused = 1, state = CASE WHEN EXISTS (SELECT 1 FROM jobs "

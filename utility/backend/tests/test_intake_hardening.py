@@ -37,12 +37,17 @@ def pdf(tag: str) -> bytes:
 
 def new_batch(client: TestClient, keys: list[str], names: list[str] | None = None) -> dict:
     project = client.post("/api/v1/projects", headers=auth(), json={"name": f"P {uuid4()}"}).json()
+    zone = client.post(
+        "/api/v1/zones", headers=auth(), json={"project_id": project["id"], "name": "Zone A"}
+    ).json()
     items = [
         {"client_item_key": key, "display_name": (names or [f"{key}.pdf" for key in keys])[i]}
         for i, key in enumerate(keys)
     ]
     created = client.post(
-        "/api/v1/upload-batches", headers=auth(), json={"project_id": project["id"], "items": items}
+        "/api/v1/upload-batches",
+        headers=auth(),
+        json={"project_id": project["id"], "default_zone_id": zone["id"], "items": items},
     )
     assert created.status_code == 201
     return created.json() | {"project_id": project["id"]}

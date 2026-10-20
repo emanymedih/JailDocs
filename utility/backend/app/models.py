@@ -7,6 +7,7 @@ from sqlalchemy import (
     Boolean,
     Float,
     ForeignKey,
+    Index,
     Integer,
     String,
     Text,
@@ -205,13 +206,25 @@ class ImportComponent(Base):
     project_id: Mapped[str] = mapped_column(
         ForeignKey("projects.id", ondelete="RESTRICT"), index=True
     )
-    blob_id: Mapped[str] = mapped_column(ForeignKey("blobs.id", ondelete="RESTRICT"))
+    # SQLite does not reflect ON DELETE from a column FK added by ALTER TABLE. The migration
+    # keeps the database FK restrictive and this metadata mirrors Alembic's reflected schema.
+    blob_id: Mapped[str] = mapped_column(ForeignKey("blobs.id"), nullable=False)
     kind: Mapped[str] = mapped_column(String(40), nullable=False, default="unknown")
     component_key: Mapped[str] = mapped_column(
         String(120), nullable=False, default="whole", server_default="whole"
     )
     display_name: Mapped[str | None] = mapped_column(String(500))
     state: Mapped[str] = mapped_column(String(40), nullable=False, default="needs_review")
+    __table_args__ = (
+        Index(
+            "uq_import_components_identity",
+            "project_id",
+            "blob_id",
+            "kind",
+            "component_key",
+            unique=True,
+        ),
+    )
 
 
 class Job(Base):
@@ -240,7 +253,7 @@ class ExtractionRun(Base):
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
     job_id: Mapped[str] = mapped_column(ForeignKey("jobs.id", ondelete="RESTRICT"), index=True)
     component_id: Mapped[str | None] = mapped_column(
-        ForeignKey("import_components.id", ondelete="RESTRICT")
+        ForeignKey("import_components.id")
     )
     method: Mapped[str | None] = mapped_column(String(40))
     parser_or_model: Mapped[str | None] = mapped_column(String(120))
@@ -261,12 +274,12 @@ class FieldObservation(Base):
         ForeignKey("upload_events.id", ondelete="RESTRICT"), index=True
     )
     extraction_run_id: Mapped[str | None] = mapped_column(
-        ForeignKey("extraction_runs.id", ondelete="RESTRICT")
+        ForeignKey("extraction_runs.id")
     )
     component_id: Mapped[str | None] = mapped_column(
-        ForeignKey("import_components.id", ondelete="RESTRICT")
+        ForeignKey("import_components.id")
     )
-    actor_id: Mapped[str | None] = mapped_column(ForeignKey("actors.id", ondelete="RESTRICT"))
+    actor_id: Mapped[str | None] = mapped_column(ForeignKey("actors.id"))
     record_key: Mapped[str | None] = mapped_column(String(240))
     field_path: Mapped[str] = mapped_column(String(240), nullable=False)
     raw_value: Mapped[str] = mapped_column(Text, nullable=False)
@@ -289,10 +302,10 @@ class Staging(Base):
         ForeignKey("upload_events.id", ondelete="RESTRICT"), index=True
     )
     component_id: Mapped[str | None] = mapped_column(
-        ForeignKey("import_components.id", ondelete="RESTRICT")
+        ForeignKey("import_components.id")
     )
     extraction_run_id: Mapped[str | None] = mapped_column(
-        ForeignKey("extraction_runs.id", ondelete="RESTRICT")
+        ForeignKey("extraction_runs.id")
     )
     version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     state: Mapped[str] = mapped_column(String(32), nullable=False, default="needs_review")

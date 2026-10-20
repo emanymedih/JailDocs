@@ -8,7 +8,7 @@ routes выполняют реальные операции; предметны�
 | Этап | Маршруты и контракты |
 | --- | --- |
 | 0 | Контрактный каркас и MCP stdio |
-| 1 | GET health/session/projects/batches/jobs; POST projects/batches/uploads/ingest/auto/backups |
+| 1 | GET health/session/projects/zones/crews/materials/units/batches/jobs; POST projects/zones/crews/materials/units/batches/uploads/ingest/auto/backups |
 | 2 | procurement/rows/match/material CRUD и review; staging commit с accepted observations |
 | 3 | quality-documents/quality-links/batch-quality-links, supply-lots, design-documents/revisions/set-current |
 | 4 | POST search; lexical и optional vector generation |
@@ -33,8 +33,9 @@ UploadBatchItem.client_item_key относится только к позици�
 ]}
 ```
 
-POST projects создаёт локальный проект; POST upload-batches создаёт до 100
-позиций в проекте. POST uploads принимает multipart bytes, batch_id и
+POST projects создаёт локальный проект. Справочники zones, crews, materials
+читаются и создаются в проектном scope; units являются общими для установки.
+POST upload-batches требует проект и зону, создаёт до 100 позиций. POST uploads принимает multipart bytes, batch_id и
 client_item_key; project scope вычисляется по пакету и проверяется сервером.
 Размер ограничен 100 MiB. Ответ содержит upload_id/blob_id/hash/reused.
 GET batch возвращает состояние и отдельную ошибку каждой позиции. Запись файла,

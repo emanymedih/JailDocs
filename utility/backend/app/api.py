@@ -36,15 +36,18 @@ from app.errors import AppError, conflict, not_found, validation
 from app.models import (
     Actor,
     Blob,
+    Crew,
     Discipline,
     IdempotencyRecord,
     ImportComponent,
     Job,
+    Material,
     OutboxEvent,
     Project,
     ProjectAccess,
     ProjectDiscipline,
     Staging,
+    Unit,
     UploadBatch,
     UploadBatchItem,
     UploadEvent,
@@ -435,6 +438,176 @@ def create_project(
     db.add(ProjectAccess(actor_id=actor.id, project_id=project.id, role="owner_ui"))
     db.commit()
     return {"id": project.id, "name": project.name}
+
+
+@app.get("/api/v1/zones")
+def list_zones(
+    project_id: UUID,
+    actor: Actor = Depends(authenticate),
+    db: Session = Depends(get_db),
+) -> list[dict[str, str]]:
+    require_project_access(db, actor, str(project_id))
+    rows = db.scalars(
+        select(Zone).where(Zone.project_id == str(project_id)).order_by(Zone.name)
+    ).all()
+    return [{"id": row.id, "project_id": row.project_id, "name": row.name} for row in rows]
+
+
+@app.get("/api/v1/zones/{zone_id}")
+def read_zone(
+    zone_id: UUID, actor: Actor = Depends(authenticate), db: Session = Depends(get_db)
+) -> dict[str, str]:
+    row = db.get(Zone, str(zone_id))
+    if row is None:
+        raise not_found("Zone")
+    require_project_access(db, actor, row.project_id)
+    return {"id": row.id, "project_id": row.project_id, "name": row.name}
+
+
+@app.post("/api/v1/zones", status_code=201)
+def create_zone(
+    body: s.CreateZone, actor: Actor = Depends(authenticate), db: Session = Depends(get_db)
+) -> dict[str, str]:
+    project_id = str(body.project_id)
+    require_project_access(db, actor, project_id)
+    row = Zone(project_id=project_id, name=body.name)
+    db.add(row)
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise conflict("A zone with this name already exists in the project") from exc
+    return {"id": row.id, "project_id": row.project_id, "name": row.name}
+
+
+@app.get("/api/v1/crews")
+def list_crews(
+    project_id: UUID,
+    actor: Actor = Depends(authenticate),
+    db: Session = Depends(get_db),
+) -> list[dict[str, str]]:
+    require_project_access(db, actor, str(project_id))
+    rows = db.scalars(
+        select(Crew).where(Crew.project_id == str(project_id)).order_by(Crew.name)
+    ).all()
+    return [{"id": row.id, "project_id": row.project_id, "name": row.name} for row in rows]
+
+
+@app.get("/api/v1/crews/{crew_id}")
+def read_crew(
+    crew_id: UUID, actor: Actor = Depends(authenticate), db: Session = Depends(get_db)
+) -> dict[str, str]:
+    row = db.get(Crew, str(crew_id))
+    if row is None:
+        raise not_found("Crew")
+    require_project_access(db, actor, row.project_id)
+    return {"id": row.id, "project_id": row.project_id, "name": row.name}
+
+
+@app.post("/api/v1/crews", status_code=201)
+def create_crew(
+    body: s.CreateCrew, actor: Actor = Depends(authenticate), db: Session = Depends(get_db)
+) -> dict[str, str]:
+    project_id = str(body.project_id)
+    require_project_access(db, actor, project_id)
+    row = Crew(project_id=project_id, name=body.name)
+    db.add(row)
+    db.commit()
+    return {"id": row.id, "project_id": row.project_id, "name": row.name}
+
+
+@app.get("/api/v1/materials")
+def list_materials(
+    project_id: UUID,
+    actor: Actor = Depends(authenticate),
+    db: Session = Depends(get_db),
+) -> list[dict[str, str]]:
+    require_project_access(db, actor, str(project_id))
+    rows = db.scalars(
+        select(Material).where(Material.project_id == str(project_id)).order_by(Material.name)
+    ).all()
+    return [{"id": row.id, "project_id": row.project_id, "name": row.name} for row in rows]
+
+
+@app.get("/api/v1/materials/{material_id}")
+def read_material(
+    material_id: UUID, actor: Actor = Depends(authenticate), db: Session = Depends(get_db)
+) -> dict[str, str]:
+    row = db.get(Material, str(material_id))
+    if row is None:
+        raise not_found("Material")
+    require_project_access(db, actor, row.project_id)
+    return {"id": row.id, "project_id": row.project_id, "name": row.name}
+
+
+@app.post("/api/v1/materials", status_code=201)
+def create_material(
+    body: s.CreateMaterial, actor: Actor = Depends(authenticate), db: Session = Depends(get_db)
+) -> dict[str, str]:
+    project_id = str(body.project_id)
+    require_project_access(db, actor, project_id)
+    row = Material(project_id=project_id, name=body.name)
+    db.add(row)
+    db.commit()
+    return {"id": row.id, "project_id": row.project_id, "name": row.name}
+
+
+@app.get("/api/v1/units")
+def list_units(
+    actor: Actor = Depends(authenticate), db: Session = Depends(get_db)
+) -> list[dict[str, str | int]]:
+    rows = db.scalars(select(Unit).order_by(Unit.code)).all()
+    return [
+        {
+            "id": row.id,
+            "code": row.code,
+            "name": row.name,
+            "dimension": row.dimension,
+            "allowed_scale": row.allowed_scale,
+        }
+        for row in rows
+    ]
+
+
+@app.get("/api/v1/units/{unit_id}")
+def read_unit(
+    unit_id: UUID, actor: Actor = Depends(authenticate), db: Session = Depends(get_db)
+) -> dict[str, str | int]:
+    row = db.get(Unit, str(unit_id))
+    if row is None:
+        raise not_found("Unit")
+    return {
+        "id": row.id,
+        "code": row.code,
+        "name": row.name,
+        "dimension": row.dimension,
+        "allowed_scale": row.allowed_scale,
+    }
+
+
+@app.post("/api/v1/units", status_code=201)
+def create_unit(
+    body: s.CreateUnit, actor: Actor = Depends(require_owner), db: Session = Depends(get_db)
+) -> dict[str, str | int]:
+    row = Unit(
+        code=body.code,
+        name=body.name,
+        dimension=body.dimension,
+        allowed_scale=body.allowed_scale,
+    )
+    db.add(row)
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise conflict("A unit with this code already exists") from exc
+    return {
+        "id": row.id,
+        "code": row.code,
+        "name": row.name,
+        "dimension": row.dimension,
+        "allowed_scale": row.allowed_scale,
+    }
 
 
 @app.post("/api/v1/upload-batches", status_code=201)

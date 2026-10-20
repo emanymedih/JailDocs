@@ -151,7 +151,7 @@ class BatchItemInput(Contract):
 
 class CreateUploadBatch(Contract):
     project_id: UUID
-    default_zone_id: UUID | None = None
+    default_zone_id: UUID
     default_discipline_id: UUID | None = None
     items: Annotated[list[BatchItemInput], Field(min_length=1, max_length=100)]
 
@@ -165,6 +165,28 @@ class CreateUploadBatch(Contract):
 
 class CreateProject(Contract):
     name: Text
+
+
+class CreateZone(Contract):
+    project_id: UUID
+    name: Text
+
+
+class CreateCrew(Contract):
+    project_id: UUID
+    name: Text
+
+
+class CreateMaterial(Contract):
+    project_id: UUID
+    name: Text
+
+
+class CreateUnit(Contract):
+    code: Text
+    name: Text
+    dimension: Literal["length", "area", "volume", "count", "mass"] = "count"
+    allowed_scale: Annotated[int, Field(strict=True, ge=0, le=6)] = 0
 
 
 class IngestAuto(Contract):
