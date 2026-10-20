@@ -84,6 +84,10 @@ def test_supported_content_is_accepted(filename, content, kind):
             "INVALID_FILE",
         ),
     ],
+    ids=[
+        "invalid-zip", "path-traversal", "unsupported-docx-archive", "executable", "html",
+        "fake-pdf", "docx-as-pdf", "binary-csv", "macro-docx", "zip-bomb-docx",
+    ],
 )
 def test_unsafe_or_mismatched_content_is_rejected(filename, content, status, code):
     error = reject(filename, content)
