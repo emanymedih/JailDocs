@@ -225,7 +225,7 @@ class MCPEnvelope(Contract):
 
 
 class Health(Contract):
-    status: Literal["contract_only"] = "contract_only"
-    stage: Literal[0] = 0
+    status: Literal["ready"] = "ready"
+    stage: Literal[1] = 1
     spec_version: Literal["1.4"] = "1.4"
-    persistence_enabled: Literal[False] = False
+    persistence_enabled: Literal[True] = True

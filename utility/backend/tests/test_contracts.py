@@ -5,12 +5,10 @@ import os
 import re
 import sqlite3
 import sys
-import tempfile
 from pathlib import Path
 from uuid import uuid4
 
-TEST_DATA = tempfile.mkdtemp(prefix="jaildocs-tests-")
-os.environ["JAILDOCS_DATA_DIR"] = TEST_DATA
+TEST_DATA = os.environ["JAILDOCS_DATA_DIR"]  # configured once by conftest.py
 
 import pytest
 from app.api import app
@@ -187,8 +185,9 @@ def test_upload_deduplicates_bytes_and_persists_project_scoped_records():
             headers=headers,
             files={"file": ("copy.pdf", b"%PDF-1.7\nsource-bytes", "application/pdf")},
         )
-        assert one.status_code == two.status_code == 201
+        assert (one.status_code, two.status_code) == (201, 200)  # 200 = bytes already known
         assert one.json()["sha256"] == two.json()["sha256"]
+        assert one.json()["reused"] is False and two.json()["reused"] is True
         with sqlite3.connect(Path(TEST_DATA) / "jaildocs.sqlite3") as connection:
             with pytest.raises(sqlite3.IntegrityError, match="immutable"):
                 connection.execute("DELETE FROM blobs")
@@ -197,16 +196,16 @@ def test_upload_deduplicates_bytes_and_persists_project_scoped_records():
         assert {item["state"] for item in refreshed["items"]} <= {
             "uploaded",
             "needs_review",
-            "reused",
             "pending",
         }
-        assert refreshed["counts"].get("reused", 0) == 1
+        assert refreshed["reused_count"] == 1  # reuse is a mark, not a pipeline state
         bad = client.post(
             f"/api/v1/uploads?batch_id={batch['id']}&client_item_key=bad",
             headers=headers,
             files={"file": ("empty.pdf", b"", "application/pdf")},
         )
         assert bad.status_code == 422
+        assert bad.json()["error"]["code"] == "INVALID_FILE"
         retried = client.post(
             f"/api/v1/uploads?batch_id={batch['id']}&client_item_key=bad",
             headers=headers,
@@ -215,9 +214,11 @@ def test_upload_deduplicates_bytes_and_persists_project_scoped_records():
         assert retried.status_code == 201
         backup_result = client.post("/api/v1/backups", headers=headers).json()
         assert backup_result["state"] == "verified"
-        manifest = json.loads(Path(backup_result["manifest"]).read_text(encoding="utf-8"))
+        assert TEST_DATA not in json.dumps(backup_result)  # no absolute paths in API responses
+        backup_dir = Path(TEST_DATA, "backups", backup_result["backup_id"])
+        manifest = json.loads((backup_dir / "manifest.json").read_text(encoding="utf-8"))
         assert manifest["complete"] is True
-        assert Path(backup_result["path"], "jaildocs.sqlite3").is_file()
+        assert (backup_dir / "jaildocs.sqlite3").is_file()
     # A second app lifecycle exercises migration idempotence and persisted project data.
     with TestClient(app) as restarted:
         headers = {"Authorization": f"Bearer {token()}"}

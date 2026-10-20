@@ -2,6 +2,11 @@
 """Stage 1 local API: project-scoped intake, immutable sources, persisted jobs."""
 
 import asyncio
+import hashlib
+import logging
+import os
+import threading
+import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import timedelta
@@ -12,21 +17,27 @@ from uuid import UUID, uuid4
 
 from alembic import command
 from alembic.config import Config
-from fastapi import Depends, FastAPI, File, HTTPException, Request, UploadFile
+from alembic.runtime.migration import MigrationContext
+from alembic.script import ScriptDirectory
+from fastapi import Depends, FastAPI, File, Request, Response, UploadFile
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
-from sqlalchemy import select, update
+from pydantic import BaseModel
+from sqlalchemy import func, select, update
+from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm import Session, selectinload
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from app import schemas as s
-from app.db import SessionLocal
+from app.db import SessionLocal, engine
+from app.errors import AppError, conflict, not_found, validation
 from app.models import (
     Actor,
     Blob,
     Discipline,
+    IdempotencyRecord,
     ImportComponent,
     Job,
     OutboxEvent,
@@ -40,20 +51,200 @@ from app.models import (
     Zone,
     now_utc,
 )
-from app.security import authenticate, get_db, require_project_access, token_path
-from app.storage import MAX_FILE_BYTES, backup, backup_path, save_blob, validate_source_container
+from app.security import (
+    authenticate,
+    get_db,
+    require_owner,
+    require_project_access,
+    token_path,
+)
+from app.storage import MAX_FILE_BYTES, backup, backup_path, save_blob, validate_upload
+
+logger = logging.getLogger("jaildocs")
+
+WORKER_ID = f"worker-{os.getpid()}-{uuid4().hex[:8]}"
+LEASE = timedelta(seconds=30)
+MAX_ATTEMPTS = 3
+STALE_UPLOAD = timedelta(minutes=15)
+MAINTENANCE_EVERY = 30.0
+# At most this many uploads hold file bytes in memory at once (each up to 100 MiB).
+UPLOAD_SLOTS = threading.BoundedSemaphore(4)
+BACKUP_LOCK = threading.Lock()
+DONE_STATES = {"uploaded", "processing", "needs_review", "imported"}
+ALLOWED_HOSTS = ["127.0.0.1", "localhost"]
+if os.environ.get("JAILDOCS_TEST_MODE"):
+    ALLOWED_HOSTS.append("testserver")  # Starlette TestClient only; never set in production
+
+
+# --- worker ------------------------------------------------------------------------------
+
+
+def mark_stale_uploads(db: Session, older_than: timedelta | None) -> int:
+    """Fail items stuck in ``uploading`` (process killed mid-request) so they can be retried."""
+    stmt = update(UploadBatchItem).where(UploadBatchItem.state == "uploading")
+    if older_than is not None:
+        stale_before = now_utc() - older_than
+        stmt = stmt.where(
+            func.coalesce(UploadBatchItem.state_changed_at, UploadBatchItem.created_at)
+            < stale_before
+        )
+    result = db.execute(
+        stmt.values(
+            state="failed",
+            error_code="UPLOAD_INTERRUPTED",
+            error_message="Upload was interrupted; retry this file",
+            state_changed_at=now_utc(),
+        )
+    )
+    return int(result.rowcount)  # type: ignore[attr-defined]
+
+
+def recover_after_restart(db: Session) -> None:
+    """Nothing can legitimately be running right after start: requeue jobs, fail uploads."""
+    db.execute(
+        update(Job)
+        .where(Job.state == "running")
+        .values(state="queued", lease_owner=None, lease_until=None)
+    )
+    mark_stale_uploads(db, None)
+    db.commit()
+
+
+def reclaim_expired_leases(db: Session) -> int:
+    result = db.execute(
+        update(Job)
+        .where(Job.state == "running", Job.lease_until < now_utc())
+        .values(state="queued", lease_owner=None, lease_until=None)
+    )
+    db.commit()
+    return int(result.rowcount)  # type: ignore[attr-defined]
+
+
+def claim_next_job(db: Session) -> str | None:
+    """Compare-and-set claim: only one worker can move a job from queued to running."""
+    candidate = db.scalar(
+        select(Job.id).where(Job.state == "queued").order_by(Job.created_at).limit(1)
+    )
+    if candidate is None:
+        db.commit()
+        return None
+    claimed = db.execute(
+        update(Job)
+        .where(Job.id == candidate, Job.state == "queued")
+        .values(
+            state="running",
+            attempts=Job.attempts + 1,
+            lease_owner=WORKER_ID,
+            lease_until=now_utc() + LEASE,
+            heartbeat_at=now_utc(),
+        )
+    )
+    db.commit()
+    return candidate if claimed.rowcount == 1 else None  # type: ignore[attr-defined]
+
+
+def complete_intake_job(db: Session, job_id: str) -> None:
+    """Stage 1 has no parser: record the source and hand it to review."""
+    job = db.get(Job, job_id)
+    if job is None or job.state != "running" or job.lease_owner != WORKER_ID:
+        db.rollback()
+        return  # the lease was lost; whoever owns the job now finishes it
+    job.state = "needs_review"
+    job.lease_owner = None
+    job.lease_until = None
+    item = db.scalar(
+        select(UploadBatchItem).where(UploadBatchItem.upload_event_id == job.upload_event_id)
+    )
+    if item is not None and item.state == "uploaded":
+        item.state = "needs_review"
+        item.state_changed_at = now_utc()
+    outbox = db.scalar(select(OutboxEvent).where(OutboxEvent.job_id == job.id))
+    if outbox is not None:
+        outbox.delivered = True  # no consumer exists yet; later stages attach index tasks
+    db.commit()
+
+
+def fail_job(db: Session, job_id: str, code: str) -> None:
+    job = db.get(Job, job_id)
+    if job is None:
+        db.rollback()
+        return
+    exhausted = job.attempts >= MAX_ATTEMPTS
+    job.state = "failed" if exhausted else "queued"
+    job.error_code = code
+    job.lease_owner = None
+    job.lease_until = None
+    if exhausted:
+        item = db.scalar(
+            select(UploadBatchItem).where(UploadBatchItem.upload_event_id == job.upload_event_id)
+        )
+        if item is not None and item.state in {"uploaded", "processing"}:
+            item.state = "failed"
+            item.error_code = code
+            item.error_message = "Processing failed; retry or re-upload the file"
+            item.state_changed_at = now_utc()
+    db.commit()
+
+
+def run_maintenance() -> None:
+    with SessionLocal() as db:
+        reclaim_expired_leases(db)
+        mark_stale_uploads(db, STALE_UPLOAD)
+        db.commit()
+
+
+def process_next_job() -> bool:
+    """Run one job. Returns False when the queue is empty."""
+    with SessionLocal() as db:
+        job_id = claim_next_job(db)
+    if job_id is None:
+        return False
+    try:
+        with SessionLocal() as db:
+            complete_intake_job(db, job_id)
+    except Exception:
+        logger.exception("intake job %s failed", job_id)
+        with SessionLocal() as db:
+            fail_job(db, job_id, "INTAKE_FAILED")
+    return True
+
+
+async def intake_worker() -> None:
+    """Drain intake jobs. An iteration failure is logged and retried, never fatal."""
+    last_maintenance = 0.0
+    while True:
+        try:
+            if time.monotonic() - last_maintenance > MAINTENANCE_EVERY:
+                await asyncio.to_thread(run_maintenance)
+                last_maintenance = time.monotonic()
+            worked = await asyncio.to_thread(process_next_job)
+        except Exception:
+            logger.exception("intake worker iteration failed; retrying")
+            await asyncio.sleep(2)
+            continue
+        if not worked:
+            await asyncio.sleep(0.5)
+
+
+def backup_before_upgrade(config: Config) -> None:
+    """SPEC section 26: a verified full copy must exist before any schema upgrade."""
+    head = ScriptDirectory.from_config(config).get_current_head()
+    with engine.connect() as connection:
+        current = MigrationContext.configure(connection).get_current_revision()
+    if current is not None and current != head:
+        target = backup_path()
+        backup(target)
+        logger.warning("Schema %s -> %s: verified backup %s", current, head, target.name)
 
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     config = Config(str(Path(__file__).resolve().parents[2] / "alembic.ini"))
+    backup_before_upgrade(config)
     command.upgrade(config, "head")
     token_path()
     with SessionLocal() as db:
-        db.query(Job).filter(Job.state == "processing").update(
-            {"state": "queued", "lease_until": None}, synchronize_session=False
-        )
-        db.commit()
+        recover_after_restart(db)
     worker = asyncio.create_task(intake_worker())
     yield
     worker.cancel()
@@ -63,36 +254,7 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
         pass
 
 
-async def intake_worker() -> None:
-    """Persistently drain intake jobs; actual parsing is implemented later."""
-    while True:
-        await asyncio.sleep(0.5)
-        with SessionLocal() as db:
-            job = db.scalar(
-                select(Job).where(Job.state == "queued").order_by(Job.created_at).limit(1)
-            )
-            if job is None:
-                continue
-            job.state = "processing"
-            job.attempts += 1
-            job.lease_until = now_utc() + timedelta(seconds=30)
-            db.commit()
-            db.refresh(job)
-            job.state = "needs_review"
-            job.lease_until = None
-            job.updated_at = now_utc()
-            item = db.scalar(
-                select(UploadBatchItem).where(
-                    UploadBatchItem.upload_event_id == job.upload_event_id
-                )
-            )
-            if item is not None and item.state == "uploaded":
-                item.state = "needs_review"
-            outbox = db.scalar(select(OutboxEvent).where(OutboxEvent.job_id == job.id))
-            if outbox is not None:
-                outbox.delivered = True
-            db.commit()
-
+# --- app, middleware, errors -------------------------------------------------------------
 
 app = FastAPI(
     title="JailDocs local API",
@@ -100,41 +262,141 @@ app = FastAPI(
     lifespan=lifespan,
     responses={422: {"model": s.ErrorEnvelope}},
 )
-app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost", "testserver"])
+app.add_middleware(TrustedHostMiddleware, allowed_hosts=ALLOWED_HOSTS)
+
+
+def request_id_of(request: Request) -> UUID:
+    value = getattr(request.state, "request_id", None)
+    return value if isinstance(value, UUID) else uuid4()
+
+
+def envelope_response(
+    request: Request,
+    status: int,
+    code: str,
+    message: str,
+    *,
+    retryable: bool = False,
+    field_path: str | None = None,
+) -> JSONResponse:
+    envelope = s.ErrorEnvelope(
+        error=s.ErrorDetail(
+            code=code, message=message, retryable=retryable, field_path=field_path
+        ),
+        request_id=request_id_of(request),
+    )
+    return JSONResponse(status_code=status, content=envelope.model_dump(mode="json"))
 
 
 @app.middleware("http")
-async def local_origin_guard(request: Request, call_next: Any) -> Any:
+async def local_guard(request: Request, call_next: Any) -> Any:
+    request.state.request_id = uuid4()
     origin = request.headers.get("origin")
     if origin:
         parsed = urlsplit(origin)
-        allowed_origins = {"127.0.0.1", "localhost", "testserver"}
-        if parsed.scheme != "http" or parsed.hostname not in allowed_origins:
-            return JSONResponse(status_code=403, content={"detail": "Origin is not allowed"})
-    return await call_next(request)
+        if parsed.scheme != "http" or parsed.hostname not in ALLOWED_HOSTS:
+            return envelope_response(request, 403, "FORBIDDEN", "Origin is not allowed")
+    if request.url.path == "/api/v1/uploads":
+        declared = request.headers.get("content-length", "")
+        if declared.isdigit() and int(declared) > MAX_FILE_BYTES + 1024 * 1024:
+            return envelope_response(
+                request, 413, "FILE_TOO_LARGE", "File exceeds the 100 MiB limit", field_path="file"
+            )
+    response = await call_next(request)
+    response.headers["X-Request-ID"] = str(request_id_of(request))
+    return response
+
+
+@app.exception_handler(AppError)
+async def app_error(request: Request, exc: AppError) -> JSONResponse:
+    return envelope_response(
+        request,
+        exc.status,
+        exc.code,
+        exc.message,
+        retryable=exc.retryable,
+        field_path=exc.field_path,
+    )
 
 
 @app.exception_handler(RequestValidationError)
-async def validation_error(_request: Request, _exc: RequestValidationError) -> JSONResponse:
-    envelope = s.ErrorEnvelope(
-        error=s.ErrorDetail(code="VALIDATION_ERROR", message="Request violates its contract"),
-        request_id=uuid4(),
-    )
-    return JSONResponse(status_code=422, content=envelope.model_dump(mode="json"))
+async def validation_error(request: Request, _exc: RequestValidationError) -> JSONResponse:
+    return envelope_response(request, 422, "VALIDATION_ERROR", "Request violates its contract")
 
 
 @app.exception_handler(StarletteHTTPException)
-async def http_error(_request: Request, exc: StarletteHTTPException) -> JSONResponse:
+async def http_error(request: Request, exc: StarletteHTTPException) -> JSONResponse:
     codes = {
         401: ("UNAUTHORIZED", "A valid local session is required"),
         403: ("FORBIDDEN", "Request is not allowed"),
         404: ("NOT_FOUND", "Requested item was not found"),
+        405: ("METHOD_NOT_ALLOWED", "Method is not allowed for this route"),
         409: ("CONFLICT", "Request conflicts with the current item state"),
         422: ("VALIDATION_ERROR", "Request violates its contract"),
     }
     code, message = codes.get(exc.status_code, ("REQUEST_ERROR", "Request could not be completed"))
-    envelope = s.ErrorEnvelope(error=s.ErrorDetail(code=code, message=message), request_id=uuid4())
-    return JSONResponse(status_code=exc.status_code, content=envelope.model_dump(mode="json"))
+    return envelope_response(request, exc.status_code, code, message)
+
+
+@app.exception_handler(Exception)
+async def unexpected_error(request: Request, exc: Exception) -> JSONResponse:
+    logger.error("Unhandled error on %s", request.url.path, exc_info=exc)
+    return envelope_response(request, 500, "INTERNAL_ERROR", "Unexpected server error")
+
+
+# --- idempotency -------------------------------------------------------------------------
+
+
+def body_digest(body: BaseModel) -> str:
+    return hashlib.sha256(body.model_dump_json().encode("utf-8")).hexdigest()
+
+
+def idempotency_key(request: Request) -> str | None:
+    key = request.headers.get("idempotency-key")
+    if key is not None and not 1 <= len(key) <= 240:
+        raise validation("Idempotency-Key must contain 1 to 240 characters", "Idempotency-Key")
+    return key
+
+
+def replay_idempotent(
+    db: Session, actor: Actor, operation: str, request: Request, digest: str
+) -> str | None:
+    key = idempotency_key(request)
+    if key is None:
+        return None
+    row = db.scalar(
+        select(IdempotencyRecord).where(
+            IdempotencyRecord.actor_id == actor.id,
+            IdempotencyRecord.operation == operation,
+            IdempotencyRecord.key == key,
+        )
+    )
+    if row is None:
+        return None
+    if row.request_hash != digest:
+        raise conflict(
+            "Idempotency-Key was already used with a different request", "IDEMPOTENCY_CONFLICT"
+        )
+    return row.result_id
+
+
+def remember_idempotent(
+    db: Session, actor: Actor, operation: str, request: Request, digest: str, result_id: str
+) -> None:
+    key = idempotency_key(request)
+    if key is not None:
+        db.add(
+            IdempotencyRecord(
+                actor_id=actor.id,
+                operation=operation,
+                key=key,
+                request_hash=digest,
+                result_id=result_id,
+            )
+        )
+
+
+# --- routes ------------------------------------------------------------------------------
 
 
 @app.get("/api/v1/health")
@@ -166,7 +428,7 @@ def create_project(
 ) -> dict[str, str]:
     name = body.name.strip()
     if len(name) > 240:
-        raise HTTPException(status_code=422, detail="Project name must contain 1 to 240 characters")
+        raise validation("Project name must contain 1 to 240 characters", "name")
     project = Project(name=name)
     db.add(project)
     db.flush()
@@ -177,20 +439,29 @@ def create_project(
 
 @app.post("/api/v1/upload-batches", status_code=201)
 def create_batch(
-    body: s.CreateUploadBatch, actor: Actor = Depends(authenticate), db: Session = Depends(get_db)
+    request: Request,
+    body: s.CreateUploadBatch,
+    actor: Actor = Depends(authenticate),
+    db: Session = Depends(get_db),
 ) -> dict[str, object]:
     require_project_access(db, actor, str(body.project_id))
+    digest = body_digest(body)
+    replay = replay_idempotent(db, actor, "upload-batches", request, digest)
+    if replay is not None:
+        existing = db.get(UploadBatch, replay)
+        if existing is not None:
+            return batch_result(db, existing)
     if body.default_zone_id:
         zone = db.get(Zone, str(body.default_zone_id))
         if zone is None or zone.project_id != str(body.project_id):
-            raise HTTPException(status_code=422, detail="Unknown default zone for project")
+            raise validation("Unknown default zone for project", "default_zone_id")
     if body.default_discipline_id:
         discipline = db.get(Discipline, str(body.default_discipline_id))
         attached = db.get(
             ProjectDiscipline, (str(body.project_id), str(body.default_discipline_id))
         )
         if discipline is None or attached is None:
-            raise HTTPException(status_code=422, detail="Unknown discipline for project")
+            raise validation("Unknown discipline for project", "default_discipline_id")
     batch = UploadBatch(
         project_id=str(body.project_id),
         actor_id=actor.id,
@@ -209,6 +480,7 @@ def create_batch(
                 state="pending",
             )
         )
+    remember_idempotent(db, actor, "upload-batches", request, digest, batch.id)
     db.commit()
     return batch_result(db, batch)
 
@@ -224,12 +496,14 @@ def batch_result(db: Session, batch: UploadBatch) -> dict[str, object]:
         "project_id": batch.project_id,
         "created_at": batch.created_at.isoformat(),
         "counts": counts,
+        "reused_count": sum(1 for item in batch.items if item.reused),
         "items": [
             {
                 "id": item.id,
                 "client_item_key": item.client_item_key,
                 "display_name": item.display_name,
                 "state": item.state,
+                "reused": item.reused,
                 "error": {"code": item.error_code, "message": item.error_message}
                 if item.error_code
                 else None,
@@ -249,125 +523,305 @@ def get_batch(
         .where(UploadBatch.id == str(batch_id))
     )
     if batch is None:
-        raise HTTPException(status_code=404, detail="Batch not found")
+        raise not_found("Batch")
     require_project_access(db, actor, batch.project_id)
     return batch_result(db, batch)
 
 
+def mark_item_failed(item_id: str, code: str, message: str) -> None:
+    """Record a failure on a fresh session so it survives whatever broke the request session."""
+    with SessionLocal() as fresh:
+        fresh.execute(
+            update(UploadBatchItem)
+            .where(UploadBatchItem.id == item_id, UploadBatchItem.state == "uploading")
+            .values(
+                state="failed",
+                error_code=code,
+                error_message=message,
+                state_changed_at=now_utc(),
+            )
+        )
+        fresh.commit()
+
+
+def read_upload(file: UploadFile) -> bytes:
+    content = file.file.read(MAX_FILE_BYTES + 1)
+    if not content:
+        raise AppError(422, "INVALID_FILE", "File is empty", field_path="file")
+    if len(content) > MAX_FILE_BYTES:
+        raise AppError(413, "FILE_TOO_LARGE", "File exceeds the 100 MiB limit", field_path="file")
+    return content
+
+
+def persist_upload(
+    db: Session,
+    *,
+    project_id: str,
+    actor_id: str,
+    item_id: str,
+    display_name: str,
+    media_type: str,
+    digest: str,
+    size: int,
+) -> dict[str, object]:
+    """One short transaction: blob row, event, component, job, outbox, staging, item state."""
+    blob = db.scalar(select(Blob).where(Blob.sha256 == digest))
+    if blob is None:
+        blob = Blob(sha256=digest, size_bytes=size)
+        db.add(blob)
+        db.flush()
+    reused = (
+        db.scalar(
+            select(UploadEvent.id)
+            .where(UploadEvent.project_id == project_id, UploadEvent.blob_id == blob.id)
+            .limit(1)
+        )
+        is not None
+    )
+    event = UploadEvent(
+        project_id=project_id,
+        blob_id=blob.id,
+        actor_id=actor_id,
+        display_name=display_name,
+        media_type=media_type,
+    )
+    db.add(event)
+    db.flush()
+    component = db.scalar(
+        select(ImportComponent).where(
+            ImportComponent.project_id == project_id,
+            ImportComponent.blob_id == blob.id,
+            ImportComponent.kind == "unknown",
+            ImportComponent.component_key == "whole",
+        )
+    )
+    new_component = component is None
+    if component is None:
+        component = ImportComponent(
+            upload_event_id=event.id,
+            project_id=project_id,
+            blob_id=blob.id,
+            kind="unknown",
+            component_key="whole",
+            display_name=display_name,
+        )
+        db.add(component)
+        db.flush()
+    job = Job(project_id=project_id, upload_event_id=event.id, kind="intake", state="queued")
+    db.add(job)
+    db.flush()
+    db.add(OutboxEvent(job_id=job.id))
+    if new_component:
+        db.add(Staging(project_id=project_id, upload_event_id=event.id, component_id=component.id))
+    item = db.get(UploadBatchItem, item_id)
+    if item is None:
+        raise RuntimeError("Batch item disappeared during upload")
+    item.upload_event_id = event.id
+    item.state = "uploaded"
+    item.reused = reused
+    item.error_code = None
+    item.error_message = None
+    item.state_changed_at = now_utc()
+    db.commit()
+    return {
+        "item_id": item_id,
+        "upload_id": event.id,
+        "blob_id": blob.id,
+        "sha256": digest,
+        "size_bytes": size,
+        "state": "uploaded",
+        "reused": reused,
+        "processing": "queued_for_review",
+    }
+
+
+def repeat_upload(
+    db: Session,
+    response: Response,
+    file: UploadFile,
+    item_id: str,
+    state: str,
+    event_id: str | None,
+) -> dict[str, object]:
+    """The item already holds a file: the same bytes are a replay, different bytes a conflict."""
+    content = read_upload(file)
+    digest = hashlib.sha256(content).hexdigest()
+    existing = (
+        db.scalar(
+            select(Blob.sha256)
+            .join(UploadEvent, UploadEvent.blob_id == Blob.id)
+            .where(UploadEvent.id == event_id)
+        )
+        if event_id
+        else None
+    )
+    db.rollback()
+    if digest != existing:
+        raise conflict("Batch item already holds a different file", "IDEMPOTENCY_CONFLICT")
+    response.status_code = 200
+    return {"item_id": item_id, "state": state, "reused_request": True}
+
+
 @app.post("/api/v1/uploads", status_code=201)
-async def upload_file(
+def upload_file(
+    response: Response,
     batch_id: UUID,
     client_item_key: str,
     file: UploadFile = File(...),
     actor: Actor = Depends(authenticate),
     db: Session = Depends(get_db),
 ) -> dict[str, object]:
+    # A sync endpoint runs in the thread pool, so hashing and disk I/O never block the loop.
     batch = db.scalar(
         select(UploadBatch)
         .options(selectinload(UploadBatch.items))
         .where(UploadBatch.id == str(batch_id))
     )
     if batch is None:
-        raise HTTPException(status_code=404, detail="Batch not found")
+        raise not_found("Batch")
     require_project_access(db, actor, batch.project_id)
     item = next((row for row in batch.items if row.client_item_key == client_item_key), None)
     if item is None:
-        raise HTTPException(status_code=404, detail="Batch item not found")
-    if item.state in {"uploaded", "processing", "needs_review", "imported", "reused"}:
-        return {"item_id": item.id, "state": item.state, "reused_request": True}
-    claimed = db.execute(
-        update(UploadBatchItem)
-        .where(UploadBatchItem.id == item.id, UploadBatchItem.state.in_(["pending", "failed"]))
-        .values(state="uploading", error_code=None, error_message=None)
-    )
-    if claimed.rowcount != 1:  # type: ignore[attr-defined]
-        raise HTTPException(status_code=409, detail="Batch item is already being uploaded")
-    db.commit()
-    db.refresh(item)
+        raise not_found("Batch item")
+    project_id, actor_id = batch.project_id, actor.id
+    item_id, label = item.id, item.display_name
+    previous_state, previous_event_id = item.state, item.upload_event_id
+    filename = file.filename or label
+    media_type = file.content_type or "application/octet-stream"
+    if previous_state not in DONE_STATES:
+        claimed = db.execute(
+            update(UploadBatchItem)
+            .where(UploadBatchItem.id == item_id, UploadBatchItem.state.in_(["pending", "failed"]))
+            .values(
+                state="uploading",
+                error_code=None,
+                error_message=None,
+                state_changed_at=now_utc(),
+            )
+        )
+        if claimed.rowcount != 1:  # type: ignore[attr-defined]
+            db.rollback()
+            raise conflict("Batch item is already being uploaded")
+    db.commit()  # release the SQLite write lock before any slow file I/O
+    if previous_state in DONE_STATES:
+        return repeat_upload(db, response, file, item_id, previous_state, previous_event_id)
+
     try:
-        content = await file.read(MAX_FILE_BYTES + 1)
-        if len(content) > MAX_FILE_BYTES:
-            raise ValueError("File exceeds 100 MiB limit")
-        validate_source_container(item.display_name, content)
-        digest, size, _path = save_blob(content)
-        blob = db.scalar(select(Blob).where(Blob.sha256 == digest))
-        reused = blob is not None
-        if blob is None:
-            blob = Blob(sha256=digest, size_bytes=size)
-            db.add(blob)
-            db.flush()
-        event = UploadEvent(
-            project_id=batch.project_id,
-            blob_id=blob.id,
-            actor_id=actor.id,
-            display_name=item.display_name,
-            media_type=file.content_type or "application/octet-stream",
-        )
-        db.add(event)
-        db.flush()
-        component = ImportComponent(upload_event_id=event.id, project_id=batch.project_id)
-        job = Job(
-            project_id=batch.project_id, upload_event_id=event.id, kind="intake", state="queued"
-        )
-        db.add_all([component, job])
-        db.flush()
-        db.add(OutboxEvent(job_id=job.id))
-        db.flush()
-        db.add(Staging(project_id=batch.project_id, upload_event_id=event.id))
-        item.upload_event_id = event.id
-        item.state = "reused" if reused else "uploaded"
-        db.commit()
-        return {
-            "item_id": item.id,
-            "upload_id": event.id,
-            "blob_id": blob.id,
-            "sha256": digest,
-            "size_bytes": size,
-            "state": item.state,
-            "processing": "queued_for_review",
-        }
-    except (ValueError, OSError) as exc:
-        db.rollback()
-        db.refresh(item)
-        item.state = "failed"
-        item.error_code = "UPLOAD_FAILED"
-        item.error_message = str(exc)[:240]
-        db.commit()
-        raise HTTPException(
-            status_code=422, detail="File could not be stored within upload limits"
-        ) from exc
-    finally:
-        await file.close()
+        with UPLOAD_SLOTS:
+            content = read_upload(file)
+            validate_upload(filename, content)  # the uploaded bytes decide, not the label
+            digest, size, _path = save_blob(content)
+            del content
+    except AppError as exc:
+        mark_item_failed(item_id, exc.code, exc.message)
+        raise
+    except Exception as exc:
+        logger.exception("Storing upload for item %s failed", item_id)
+        mark_item_failed(item_id, "UPLOAD_FAILED", "File could not be stored")
+        raise AppError(500, "UPLOAD_FAILED", "File could not be stored", retryable=True) from exc
+
+    for _attempt in range(2):
+        try:
+            result = persist_upload(
+                db,
+                project_id=project_id,
+                actor_id=actor_id,
+                item_id=item_id,
+                display_name=label,
+                media_type=media_type,
+                digest=digest,
+                size=size,
+            )
+        except IntegrityError:
+            db.rollback()  # lost a race on blob or component identity: the retry sees the winner
+            continue
+        except Exception as exc:
+            db.rollback()
+            logger.exception("Recording upload for item %s failed", item_id)
+            busy = isinstance(exc, OperationalError)
+            mark_item_failed(
+                item_id,
+                "STORAGE_UNAVAILABLE" if busy else "UPLOAD_FAILED",
+                "File could not be recorded; retry this file",
+            )
+            raise AppError(
+                503 if busy else 500,
+                "STORAGE_UNAVAILABLE" if busy else "UPLOAD_FAILED",
+                "File could not be recorded; retry this file",
+                retryable=True,
+            ) from exc
+        response.status_code = 200 if result["reused"] else 201
+        return result
+    mark_item_failed(item_id, "UPLOAD_FAILED", "File could not be recorded; retry this file")
+    raise AppError(
+        500, "UPLOAD_FAILED", "File could not be recorded; retry this file", retryable=True
+    )
 
 
 @app.post("/api/v1/ingest/auto", status_code=202)
 def ingest(
-    body: s.IngestAuto, actor: Actor = Depends(authenticate), db: Session = Depends(get_db)
+    request: Request,
+    body: s.IngestAuto,
+    actor: Actor = Depends(authenticate),
+    db: Session = Depends(get_db),
 ) -> dict[str, str]:
     require_project_access(db, actor, str(body.project_id))
     event = db.get(UploadEvent, str(body.upload_id))
     if event is None or event.project_id != str(body.project_id):
-        raise HTTPException(status_code=404, detail="Upload not found")
-    job = Job(project_id=event.project_id, upload_event_id=event.id, kind="intake", state="queued")
-    db.add(job)
-    db.flush()
-    db.add(OutboxEvent(job_id=job.id))
+        raise not_found("Upload")
+    digest = body_digest(body)
+    replay = replay_idempotent(db, actor, "ingest/auto", request, digest)
+    if replay is not None:
+        replayed = db.get(Job, replay)
+        if replayed is not None:
+            return {"job_id": replayed.id, "state": replayed.state, "stage": "intake_only"}
+    # Repeating the request returns the existing intake job instead of queueing another one.
+    job = db.scalar(
+        select(Job)
+        .where(
+            Job.upload_event_id == event.id,
+            Job.kind == "intake",
+            Job.state.in_(["queued", "running", "needs_review"]),
+        )
+        .order_by(Job.created_at)
+        .limit(1)
+    )
+    if job is None:
+        job = Job(
+            project_id=event.project_id, upload_event_id=event.id, kind="intake", state="queued"
+        )
+        db.add(job)
+        db.flush()
+        db.add(OutboxEvent(job_id=job.id))
+    remember_idempotent(db, actor, "ingest/auto", request, digest, job.id)
     db.commit()
     return {"job_id": job.id, "state": job.state, "stage": "intake_only"}
 
 
 @app.post("/api/v1/backups", status_code=201)
-def create_backup(
-    actor: Actor = Depends(authenticate), db: Session = Depends(get_db)
-) -> dict[str, str]:
-    # Backup is local-only and requires an authenticated local session.
-    del actor, db
+def create_backup(_owner: Actor = Depends(require_owner)) -> dict[str, str]:
+    # Owner-only, one at a time; responses never expose absolute filesystem paths.
+    # (No docstring on purpose: FastAPI would copy it into the OpenAPI snapshot.)
+    if not BACKUP_LOCK.acquire(blocking=False):
+        raise conflict("A backup is already running")
     try:
         target = backup_path()
-        backup(target)
-    except Exception as exc:
-        raise HTTPException(status_code=500, detail="Backup verification failed") from exc
-    return {"state": "verified", "path": str(target), "manifest": str(target / "manifest.json")}
+        try:
+            backup(target)
+        except AppError:
+            raise
+        except Exception as exc:
+            logger.exception("Backup failed")
+            raise AppError(
+                500, "BACKUP_FAILED", "Backup verification failed", retryable=True
+            ) from exc
+    finally:
+        BACKUP_LOCK.release()
+    return {
+        "state": "verified",
+        "backup_id": target.name,
+        "manifest": f"backups/{target.name}/manifest.json",
+    }
 
 
 @app.get("/api/v1/jobs/{job_id}")
@@ -376,7 +830,7 @@ def get_job(
 ) -> dict[str, object]:
     job = db.get(Job, str(job_id))
     if job is None:
-        raise HTTPException(status_code=404, detail="Job not found")
+        raise not_found("Job")
     require_project_access(db, actor, job.project_id)
     return {
         "id": job.id,

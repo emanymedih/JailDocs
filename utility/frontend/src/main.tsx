@@ -1,11 +1,12 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { QueryClient, QueryClientProvider, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import './style.css';
 
 type Project = { id: string; name: string };
-type UploadItem = { id: string; client_item_key: string; display_name: string; state: string; progress?: number; error?: { code: string; message: string } | null };
-type Batch = { id: string; counts: Record<string, number>; items: UploadItem[] };
+type UploadItem = { id: string; client_item_key: string; display_name: string; state: string; reused?: boolean; progress?: number; error?: { code: string; message: string } | null };
+type Batch = { id: string; counts: Record<string, number>; reused_count?: number; items: UploadItem[] };
+const ACTIVE_STATES = new Set(['pending', 'uploading', 'uploaded', 'processing', 'running', 'queued']);
 const queryClient = new QueryClient();
 
 function App() {
@@ -14,6 +15,8 @@ function App() {
   const [batch, setBatch] = useState<Batch | null>(null);
   const [files, setFiles] = useState<File[]>([]);
   const [notice, setNotice] = useState('');
+  // client_item_key -> File, so a failed item is retried with its own file regardless of list order
+  const fileByKey = useRef(new Map<string, File>());
   const headers = useMemo(() => ({ Authorization: `Bearer ${token}` }), [token]);
   const qc = useQueryClient();
   const projects = useQuery({ queryKey: ['projects', token], enabled: Boolean(token), queryFn: async () => {
@@ -22,23 +25,30 @@ function App() {
     return response.json() as Promise<Project[]>;
   }});
   useEffect(() => { if (!projectId && projects.data?.[0]) setProjectId(projects.data[0].id); }, [projects.data, projectId]);
+  // Poll only while something can still change; a finished batch needs no traffic.
+  const hasActiveItems = batch?.items.some(item => ACTIVE_STATES.has(item.state)) ?? false;
   useEffect(() => {
-    if (!batch?.id || !token) return;
+    if (!batch?.id || !token || !hasActiveItems) return;
     const timer = window.setInterval(async () => {
-      const response = await fetch(`/api/v1/upload-batches/${batch.id}`, { headers });
-      if (response.ok) {
-        const next = await response.json() as Batch;
-        setBatch(current => current?.id === batch.id ? { ...current, ...next } : current);
+      try {
+        const response = await fetch(`/api/v1/upload-batches/${batch.id}`, { headers });
+        if (response.ok) {
+          const next = await response.json() as Batch;
+          setBatch(current => current?.id === batch.id ? { ...current, ...next } : current);
+        }
+      } catch {
+        // a transient network error must not break the page; the next tick retries
       }
-    }, 1000);
+    }, 2000);
     return () => window.clearInterval(timer);
-  }, [batch?.id, headers, token]);
+  }, [batch?.id, headers, token, hasActiveItems]);
   const uploadMutation = useMutation({ mutationFn: async () => {
     if (!projectId || files.length === 0) throw new Error('Выберите проект и файлы');
     const items = files.map((file, i) => ({ client_item_key: `${Date.now()}-${i}`, display_name: file.name }));
     const created = await fetch('/api/v1/upload-batches', { method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify({ project_id: projectId, items }) });
     if (!created.ok) throw new Error('Не удалось создать пакет');
     const newBatch = await created.json() as Batch;
+    fileByKey.current = new Map(items.map((item, i) => [item.client_item_key, files[i]]));
     setBatch(newBatch);
     const outcomes = await Promise.allSettled(files.map((file, i) => uploadWithProgress(
       file,
@@ -61,7 +71,7 @@ function App() {
   }, onError: (error) => setNotice(error instanceof Error ? error.message : 'Ошибка загрузки') });
   const retryFailed = async () => {
     if (!batch) return;
-    const failed = batch.items.map((item, index) => ({ item, file: files[index] })).filter(row => row.item.state === 'failed' && row.file);
+    const failed = batch.items.map(item => ({ item, file: fileByKey.current.get(item.client_item_key) })).filter(row => row.item.state === 'failed' && row.file);
     await Promise.allSettled(failed.map(({ item, file }) => uploadWithProgress(
       file!, `/api/v1/uploads?batch_id=${batch.id}&client_item_key=${encodeURIComponent(item.client_item_key)}`,
       token, progress => setBatch(current => current?.id === batch.id ? {
@@ -90,12 +100,12 @@ function App() {
         <button disabled={uploadMutation.isPending || !projectId || files.length === 0} onClick={() => uploadMutation.mutate()}>{uploadMutation.isPending ? 'Сохраняю пакет…' : `Загрузить ${files.length || ''} ${files.length ? 'файлов' : 'файлы'}`}</button>
       </section>
       {notice && <div className="notice">{notice}</div>}
-      {batch && <section className="panel"><div className="row"><h2>Статус пакета</h2><span className="muted">{batch.id}</span></div>{batch.items.map(item => <div className="file" key={item.id}><span className={`state ${item.state}`}>{stateLabel(item.state)}</span><div><strong>{item.display_name}</strong>{item.state === 'uploading' && <progress max="100" value={item.progress ?? 0} />}{item.error && <small>{item.error.message}</small>}</div></div>)}{batch.items.some(item => item.state === 'failed') && <button className="secondary" onClick={() => void retryFailed()}>Повторить ошибочные файлы</button>}</section>}
+      {batch && <section className="panel"><div className="row"><h2>Статус пакета</h2><span className="muted">{batch.id}</span></div>{batch.items.map(item => <div className="file" key={item.id}><span className={`state ${item.state}`}>{stateLabel(item.state)}</span><div><strong>{item.display_name}</strong>{item.state === 'uploading' && <progress max="100" value={item.progress ?? 0} />}{item.reused && <small>Такой файл уже был загружен — повторно не сохранялся</small>}{item.error && <small>{item.error.message}</small>}</div></div>)}{batch.items.some(item => item.state === 'failed') && <button className="secondary" onClick={() => void retryFailed()}>Повторить ошибочные файлы</button>}</section>}
     </>}
     <footer>JailDocs • Файлы обрабатываются локально • Облачная передача выключена</footer>
   </main>;
 }
-function stateLabel(state: string) { return ({ pending: 'ожидает', uploading: 'загрузка', uploaded: 'сохранён', reused: 'повтор', processing: 'обработка', needs_review: 'проверка', imported: 'импортирован', failed: 'ошибка' } as Record<string, string>)[state] ?? state; }
+function stateLabel(state: string) { return ({ pending: 'ожидает', uploading: 'загрузка', uploaded: 'сохранён', reused: 'повтор', processing: 'обработка', running: 'обработка', queued: 'в очереди', needs_review: 'проверка', imported: 'импортирован', failed: 'ошибка' } as Record<string, string>)[state] ?? state; }
 function uploadWithProgress(file: File, url: string, token: string, onProgress: (progress: number) => void) {
   return new Promise<void>((resolve, reject) => {
     const request = new XMLHttpRequest();

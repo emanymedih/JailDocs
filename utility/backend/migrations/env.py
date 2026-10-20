@@ -8,7 +8,9 @@ from sqlalchemy import engine_from_config, pool
 
 config = context.config
 if config.config_file_name is not None:
-    fileConfig(config.config_file_name)
+    # Without disable_existing_loggers=False this silences uvicorn's loggers for the whole
+    # process when the app runs migrations at startup.
+    fileConfig(config.config_file_name, disable_existing_loggers=False)
 config.set_main_option(
     "sqlalchemy.url",
     os.environ.get("JAILDOCS_DATABASE_URL", f"sqlite:///{data_dir() / 'jaildocs.sqlite3'}"),

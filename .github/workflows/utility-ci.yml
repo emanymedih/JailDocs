@@ -1,0 +1,33 @@
+# NOTE: written without being able to run GitHub Actions; verify on the first push.
+name: utility-ci
+on:
+  push:
+    paths: ["utility/**", ".github/workflows/utility-ci.yml"]
+  pull_request:
+    paths: ["utility/**", ".github/workflows/utility-ci.yml"]
+jobs:
+  checks:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: utility
+    steps:
+      # The repository root holds hundreds of MiB of source documents (some with names longer
+      # than 255 bytes); only the utility is needed for checks.
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: utility
+      - uses: astral-sh/setup-uv@v5
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: utility/frontend/package-lock.json
+      - run: uv sync --locked
+      - run: npm ci
+        working-directory: utility/frontend
+      - run: uv run --frozen python scripts/tests.py

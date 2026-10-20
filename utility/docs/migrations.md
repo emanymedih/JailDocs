@@ -11,6 +11,7 @@ FieldObservation, Staging, ReviewEvent, IdempotencyRecord и OutboxEvent.
 | Revision | Этап | Содержимое |
 | --- | --- | --- |
 | 0001 foundation and intake (`5d8006aba9f9`) | 1 | Реализовано: базовые каталоги, ProjectAccess, Blob, загрузки, provenance, очередь, staging, review audit, idempotency и outbox. SQLite triggers запрещают UPDATE/DELETE Blob и UploadEvent. |
+| 0002 stage1 hardening (`a7c1e2f3b4d5`) | 1 | Реализовано: provenance-колонки, `Actor.principal`, `Unit` dimension/scale + seed (m/pcs/pack/set), `UploadBatchItem.reused/state_changed_at`, `Job.lease_owner/heartbeat_at`, `ImportComponent` identity `UNIQUE(project, blob, kind, component_key)` (R-08), enum-triggers, неизменяемость `review_events`, индексы FK. Backfill: дубли компонентов схлопываются, `processing`→`running`. Downgrade не поддерживается (восстановление из backup). Проверена воспроизведением на SQLite-заглушке, не реальным Alembic. |
 | 0003_procurement | 2 | ProcurementDoc/Item, MatchCandidate, provenance indexes |
 | 0004_quality_design | 3 | SupplyLot, QualityDoc, material/batch links, DesignDoc/Revision |
 | 0005_search | 4 | Chunk, SourceBinding, generations, FTS5; vector storage rebuildable |

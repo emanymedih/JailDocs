@@ -57,3 +57,17 @@ AUTH/project/expected versions обязательна перед storage mutatio
 Коды SPEC §22 сохраняются; дополнения: PROJECT_REQUIRED, VALIDATION_ERROR,
 NOT_IMPLEMENTED. 403 обозначает отсутствие права, 404 скрывает чужую сущность.
 Ответы 401/403/404/409 и multipart проверяются тестами этапа 1.
+
+Дополнения hardening этапа 1:
+- Содержимое загрузки определяется по байтам, а не по имени: 415 `UNSUPPORTED_FILE`,
+  422 `INVALID_FILE`, 413 `FILE_TOO_LARGE`, 503 `STORAGE_UNAVAILABLE`, 500 `BROKEN_BLOB`.
+  Пустой файл — 422 `INVALID_FILE`.
+- `POST /uploads`: 201 — новые байты, 200 — байты уже известны (`reused: true`) либо
+  повтор того же элемента; другие байты для уже загруженного элемента — 409
+  `IDEMPOTENCY_CONFLICT`.
+- `POST /ingest/auto` принимает заголовок `Idempotency-Key`; повторный вызов для того же
+  upload возвращает прежний job, тот же ключ с другим телом — 409 `IDEMPOTENCY_CONFLICT`.
+- `POST /backups` (только owner) возвращает `{state, backup_id, manifest}` с относительным
+  путём; абсолютные пути в ответах API не выдаются.
+- Состояния job: queued/running/needs_review/committed/failed/canceled.
+- В `GET /upload-batches/{id}`: `items[].reused`, `reused_count`.

@@ -1,12 +1,20 @@
-"""Stage 1 persistence models. Source bytes and audit events are append-only."""
+"""Persistence models. Source bytes and audit events are append-only (migration triggers)."""
 
 from datetime import UTC, datetime
 from uuid import uuid4
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint
+from sqlalchemy import (
+    Boolean,
+    Float,
+    ForeignKey,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+)
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
-from app.db import Base
+from app.db import Base, UTCDateTime
 
 
 def uid() -> str:
@@ -21,7 +29,7 @@ class Project(Base):
     __tablename__ = "projects"
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
     name: Mapped[str] = mapped_column(String(240), nullable=False)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=now_utc)
     zones: Mapped[list["Zone"]] = relationship(
         back_populates="project", cascade="all, delete-orphan"
     )
@@ -73,10 +81,14 @@ class Crew(Base):
 
 
 class Unit(Base):
+    """Measurement unit. A pack ("уп.") never carries a hidden factor to metres (SPEC section 9)."""
+
     __tablename__ = "units"
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
     code: Mapped[str] = mapped_column(String(80), unique=True, nullable=False)
     name: Mapped[str] = mapped_column(String(240), nullable=False)
+    dimension: Mapped[str] = mapped_column(String(16), nullable=False, default="count")
+    allowed_scale: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
 
 
 class Material(Base):
@@ -86,7 +98,7 @@ class Material(Base):
         ForeignKey("projects.id", ondelete="CASCADE"), index=True
     )
     name: Mapped[str] = mapped_column(String(500), nullable=False)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=now_utc)
 
 
 class MaterialAlias(Base):
@@ -103,6 +115,10 @@ class Actor(Base):
     __tablename__ = "actors"
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
     display_name: Mapped[str] = mapped_column(String(240), nullable=False)
+    # owner_ui may confirm facts; agent may only propose (SPEC section 9). Enforced by trigger.
+    principal: Mapped[str] = mapped_column(
+        String(16), nullable=False, default="owner_ui", server_default="owner_ui"
+    )
 
 
 class ProjectAccess(Base):
@@ -117,11 +133,13 @@ class ProjectAccess(Base):
 
 
 class Blob(Base):
+    """Physical bytes by SHA-256. The path is derived from the hash (docs/decisions DEV-01)."""
+
     __tablename__ = "blobs"
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
     sha256: Mapped[str] = mapped_column(String(64), unique=True, index=True)
     size_bytes: Mapped[int] = mapped_column(Integer, nullable=False)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=now_utc)
 
 
 class UploadBatch(Base):
@@ -135,9 +153,9 @@ class UploadBatch(Base):
     default_discipline_id: Mapped[str | None] = mapped_column(
         ForeignKey("disciplines.id", ondelete="SET NULL")
     )
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=now_utc)
     items: Mapped[list["UploadBatchItem"]] = relationship(
-        back_populates="batch", cascade="all, delete-orphan"
+        back_populates="batch", cascade="all, delete-orphan", order_by="UploadBatchItem.created_at"
     )
 
 
@@ -150,12 +168,15 @@ class UploadBatchItem(Base):
     client_item_key: Mapped[str] = mapped_column(String(240), nullable=False)
     display_name: Mapped[str] = mapped_column(String(500), nullable=False)
     state: Mapped[str] = mapped_column(String(32), nullable=False, default="pending")
+    # SPEC section 37: reuse is an additional mark, not a pipeline state.
+    reused: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     upload_event_id: Mapped[str | None] = mapped_column(
-        ForeignKey("upload_events.id", ondelete="RESTRICT")
+        ForeignKey("upload_events.id", ondelete="RESTRICT"), index=True
     )
     error_code: Mapped[str | None] = mapped_column(String(80))
     error_message: Mapped[str | None] = mapped_column(Text)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=now_utc)
+    state_changed_at: Mapped[datetime | None] = mapped_column(UTCDateTime, default=now_utc)
     batch: Mapped[UploadBatch] = relationship(back_populates="items")
     __table_args__ = (UniqueConstraint("batch_id", "client_item_key"),)
 
@@ -166,14 +187,16 @@ class UploadEvent(Base):
     project_id: Mapped[str] = mapped_column(
         ForeignKey("projects.id", ondelete="RESTRICT"), index=True
     )
-    blob_id: Mapped[str] = mapped_column(ForeignKey("blobs.id", ondelete="RESTRICT"))
+    blob_id: Mapped[str] = mapped_column(ForeignKey("blobs.id", ondelete="RESTRICT"), index=True)
     actor_id: Mapped[str] = mapped_column(ForeignKey("actors.id", ondelete="RESTRICT"))
     display_name: Mapped[str] = mapped_column(String(500), nullable=False)
     media_type: Mapped[str] = mapped_column(String(200), nullable=False)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=now_utc)
 
 
 class ImportComponent(Base):
+    """A logical document inside a blob. UNIQUE(project, blob, kind, component_key) (R-08)."""
+
     __tablename__ = "import_components"
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
     upload_event_id: Mapped[str] = mapped_column(
@@ -182,7 +205,12 @@ class ImportComponent(Base):
     project_id: Mapped[str] = mapped_column(
         ForeignKey("projects.id", ondelete="RESTRICT"), index=True
     )
+    blob_id: Mapped[str] = mapped_column(ForeignKey("blobs.id", ondelete="RESTRICT"))
     kind: Mapped[str] = mapped_column(String(40), nullable=False, default="unknown")
+    component_key: Mapped[str] = mapped_column(
+        String(120), nullable=False, default="whole", server_default="whole"
+    )
+    display_name: Mapped[str | None] = mapped_column(String(500))
     state: Mapped[str] = mapped_column(String(40), nullable=False, default="needs_review")
 
 
@@ -193,26 +221,34 @@ class Job(Base):
         ForeignKey("projects.id", ondelete="RESTRICT"), index=True
     )
     upload_event_id: Mapped[str] = mapped_column(
-        ForeignKey("upload_events.id", ondelete="RESTRICT")
+        ForeignKey("upload_events.id", ondelete="RESTRICT"), index=True
     )
     kind: Mapped[str] = mapped_column(String(80), nullable=False)
+    # queued, running, needs_review, committed, failed, canceled (SPEC section 16).
     state: Mapped[str] = mapped_column(String(32), nullable=False, default="queued", index=True)
     attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
-    lease_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    lease_owner: Mapped[str | None] = mapped_column(String(64))
+    lease_until: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    heartbeat_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
     error_code: Mapped[str | None] = mapped_column(String(80))
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc)
-    updated_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=now_utc, onupdate=now_utc
-    )
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=now_utc)
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=now_utc, onupdate=now_utc)
 
 
 class ExtractionRun(Base):
     __tablename__ = "extraction_runs"
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
     job_id: Mapped[str] = mapped_column(ForeignKey("jobs.id", ondelete="RESTRICT"), index=True)
+    component_id: Mapped[str | None] = mapped_column(
+        ForeignKey("import_components.id", ondelete="RESTRICT")
+    )
+    method: Mapped[str | None] = mapped_column(String(40))
+    parser_or_model: Mapped[str | None] = mapped_column(String(120))
+    parser_version: Mapped[str | None] = mapped_column(String(80))
+    parameters_json: Mapped[str | None] = mapped_column(Text)
     state: Mapped[str] = mapped_column(String(32), nullable=False)
-    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc)
-    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    started_at: Mapped[datetime] = mapped_column(UTCDateTime, default=now_utc)
+    finished_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
 
 
 class FieldObservation(Base):
@@ -222,10 +258,24 @@ class FieldObservation(Base):
         ForeignKey("projects.id", ondelete="RESTRICT"), index=True
     )
     upload_event_id: Mapped[str] = mapped_column(
-        ForeignKey("upload_events.id", ondelete="RESTRICT")
+        ForeignKey("upload_events.id", ondelete="RESTRICT"), index=True
     )
+    extraction_run_id: Mapped[str | None] = mapped_column(
+        ForeignKey("extraction_runs.id", ondelete="RESTRICT")
+    )
+    component_id: Mapped[str | None] = mapped_column(
+        ForeignKey("import_components.id", ondelete="RESTRICT")
+    )
+    actor_id: Mapped[str | None] = mapped_column(ForeignKey("actors.id", ondelete="RESTRICT"))
+    record_key: Mapped[str | None] = mapped_column(String(240))
     field_path: Mapped[str] = mapped_column(String(240), nullable=False)
     raw_value: Mapped[str] = mapped_column(Text, nullable=False)
+    value_json: Mapped[str | None] = mapped_column(Text)
+    method: Mapped[str | None] = mapped_column(String(40))
+    confidence: Mapped[float | None] = mapped_column(Float)
+    anchor_json: Mapped[str | None] = mapped_column(Text)
+    snippet: Mapped[str | None] = mapped_column(Text)
+    missing_reason: Mapped[str | None] = mapped_column(String(80))
     status: Mapped[str] = mapped_column(String(32), nullable=False, default="candidate")
 
 
@@ -236,22 +286,41 @@ class Staging(Base):
         ForeignKey("projects.id", ondelete="RESTRICT"), index=True
     )
     upload_event_id: Mapped[str] = mapped_column(
-        ForeignKey("upload_events.id", ondelete="RESTRICT")
+        ForeignKey("upload_events.id", ondelete="RESTRICT"), index=True
+    )
+    component_id: Mapped[str | None] = mapped_column(
+        ForeignKey("import_components.id", ondelete="RESTRICT")
+    )
+    extraction_run_id: Mapped[str | None] = mapped_column(
+        ForeignKey("extraction_runs.id", ondelete="RESTRICT")
     )
     version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     state: Mapped[str] = mapped_column(String(32), nullable=False, default="needs_review")
+    proposed_fields_json: Mapped[str | None] = mapped_column(Text)
+    raw_tables_json: Mapped[str | None] = mapped_column(Text)
+    errors_json: Mapped[str | None] = mapped_column(Text)
 
 
 class ReviewEvent(Base):
+    """Append-only audit record; UPDATE and DELETE are rejected by triggers."""
+
     __tablename__ = "review_events"
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
     project_id: Mapped[str] = mapped_column(
         ForeignKey("projects.id", ondelete="RESTRICT"), index=True
     )
-    staging_id: Mapped[str] = mapped_column(ForeignKey("staging.id", ondelete="RESTRICT"))
+    staging_id: Mapped[str] = mapped_column(
+        ForeignKey("staging.id", ondelete="RESTRICT"), index=True
+    )
     actor_id: Mapped[str] = mapped_column(ForeignKey("actors.id", ondelete="RESTRICT"))
+    principal: Mapped[str | None] = mapped_column(String(16))
     action: Mapped[str] = mapped_column(String(80), nullable=False)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc)
+    subject_type: Mapped[str | None] = mapped_column(String(60))
+    subject_id: Mapped[str | None] = mapped_column(String(36))
+    accepted_observation_ids_json: Mapped[str | None] = mapped_column(Text)
+    expected_version: Mapped[int | None] = mapped_column(Integer)
+    reason: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=now_utc)
 
 
 class IdempotencyRecord(Base):
@@ -269,5 +338,5 @@ class OutboxEvent(Base):
     __tablename__ = "outbox_events"
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
     job_id: Mapped[str] = mapped_column(ForeignKey("jobs.id", ondelete="RESTRICT"), unique=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=now_utc)
     delivered: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)

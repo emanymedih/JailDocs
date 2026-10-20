@@ -33,6 +33,14 @@ confirmed или импортированными без следующего п
 | D08 Corpus/стенд | Предложение Windows 11, 4 cores, 16 GB, SSD | Финальная приёмка p95/качества | До замеров этапа 4 и поставки |
 | D09 Поставка/лицензии | Исходники и локальные scripts | Installer/offline bundle/PyMuPDF | Этап 9 |
 
+## Журнал отклонений (deviation log)
+
+| id | Отклонение | Причина |
+| --- | --- | --- |
+| DEV-01 | Путь blob `blobs/ab/<sha>/content` вместо `blobs/<sha>/content` | Не более 256 каталогов в корне |
+| DEV-02 | Состояние job `running` вместо `processing` | Единые имена с очередью SPEC; миграция 0002 переименовывает |
+| DEV-03 | `reused` — флаг элемента, а не состояние конвейера | Повтор bytes не является стадией обработки |
+
 Вопросы D сохраняются как pending с выбранным baseline. Поля будущей decision
 записи: id, state, chosen_value, rationale, actor_id, decided_at, affected_requirements.
 Дальнейшая разработка локального хранения, очередей и synthetic fixtures от этих

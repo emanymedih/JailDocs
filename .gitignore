@@ -1,0 +1,7 @@
+# Office lock/temp files and OS noise at repository level
+~$*
+*.tmp
+.DS_Store
+Thumbs.db
+# Local runtime data must never be committed (sources are real project documents)
+utility/app_data/

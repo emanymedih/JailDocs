@@ -25,6 +25,9 @@ uv run python scripts/dev_start.py
 переменной `JAILDOCS_DATA_DIR`. API слушает только loopback и проверяет Host,
 Origin, session token и доступ к проекту.
 
+Репозиторий содержит большие исходные документы; для работы с утилитой клонируйте
+только её: `git clone --filter=blob:none --sparse <url> && git sparse-checkout set utility`.
+
 Для разработки UI запустите backend, затем в `frontend` выполните `npm run dev`.
 Проверки запускаются командами `uv run python scripts/tests.py` и
 `npm run typecheck && npm run build`. В PowerShell доступны `scripts/tests.ps1`
