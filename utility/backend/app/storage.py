@@ -11,6 +11,7 @@ import tempfile
 import zipfile
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
+from threading import Lock
 from uuid import uuid4
 
 from app.db import data_dir
@@ -24,6 +25,7 @@ _CHUNK = 1024 * 1024
 _ZIP_MAX_ENTRIES = 10_000
 _ZIP_MAX_UNPACKED = 500 * 1024 * 1024
 _ZIP_MAX_RATIO = 1_000
+_BLOB_LOCKS = tuple(Lock() for _ in range(64))
 
 # SPEC section 4: PDF, DOCX, images for OCR, XLSX/CSV. The extension is only a hint that must
 # agree with the detected content; the content decides.
@@ -75,6 +77,13 @@ def save_blob(content: bytes) -> tuple[str, int, Path]:
     if len(content) > MAX_FILE_BYTES:
         raise AppError(413, "FILE_TOO_LARGE", "File exceeds the 100 MiB limit", field_path="file")
     digest = hashlib.sha256(content).hexdigest()
+    # Concurrent requests in the local server must never replace the same target
+    # while another Windows thread is hashing or making it read-only.
+    with _BLOB_LOCKS[int(digest[:2], 16) % len(_BLOB_LOCKS)]:
+        return _save_blob_for_digest(content, digest)
+
+
+def _save_blob_for_digest(content: bytes, digest: str) -> tuple[str, int, Path]:
     target = blob_path(digest)
     try:
         if target.exists():

@@ -221,7 +221,9 @@ def test_concurrent_identical_uploads_share_one_blob_and_one_component():
             results = list(
                 pool.map(lambda key: upload(client, batch, key, f"{key}.pdf", content), keys)
             )
-    assert {r.status_code for r in results} <= {200, 201}, [r.text for r in results]
+    assert {r.status_code for r in results} <= {200, 201}, [
+        (r.status_code, r.text) for r in results
+    ]
     with sqlite3.connect(Path(TEST_DATA) / "jaildocs.sqlite3") as connection:
         digest = results[0].json()["sha256"]
         blobs = connection.execute("SELECT count(*) FROM blobs WHERE sha256=?", (digest,))

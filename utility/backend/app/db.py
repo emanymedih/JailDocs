@@ -45,7 +45,7 @@ def data_dir() -> Path:
 
 def make_engine(url: str | None = None) -> Engine:
     target = url or f"sqlite:///{data_dir() / 'jaildocs.sqlite3'}"
-    engine = create_engine(target, connect_args={"check_same_thread": False, "timeout": 5})
+    engine = create_engine(target, connect_args={"check_same_thread": False, "timeout": 15})
 
     if target.startswith("sqlite:"):
 
@@ -59,7 +59,7 @@ def make_engine(url: str | None = None) -> Engine:
             cursor = dbapi_connection.cursor()  # type: ignore[attr-defined]
             cursor.execute("PRAGMA foreign_keys=ON")
             cursor.execute("PRAGMA synchronous=FULL")
-            cursor.execute("PRAGMA busy_timeout=5000")
+            cursor.execute("PRAGMA busy_timeout=15000")
             cursor.close()
 
         @event.listens_for(engine, "begin")
