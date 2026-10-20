@@ -7,8 +7,10 @@ type Project = { id: string; name: string };
 type Zone = { id: string; project_id: string; name: string };
 type CatalogItem = { id: string; project_id: string; name: string };
 type Unit = { id: string; code: string; name: string; dimension: string; allowed_scale: number };
-type UploadItem = { id: string; client_item_key: string; display_name: string; state: string; reused?: boolean; progress?: number; error?: { code: string; message: string } | null };
+type UploadItem = { id: string; client_item_key: string; display_name: string; state: string; upload_id?: string | null; reused?: boolean; progress?: number; error?: { code: string; message: string } | null };
 type Batch = { id: string; counts: Record<string, number>; reused_count?: number; items: UploadItem[] };
+type ProcurementItem = { id: string; source_row_key: string; raw_name: string; raw_article: string | null; raw_manufacturer: string | null; raw_quantity: string | null; raw_unit: string | null; match_status: string; review_status: string; proposal_available: boolean; errors: string[]; provenance: Record<string, string | { observation_id: string }>; candidates: { material_id: string; material_name: string; manufacturer: string | null; article: string | null; score: number; factors: Record<string, number>; blocking_conflicts: string[] }[] };
+type ProcurementDoc = { id: string; staging_id: string; staging_version: number; staging_state: string; items: ProcurementItem[] };
 const ACTIVE_STATES = new Set(['pending', 'uploading', 'uploaded', 'processing', 'running', 'queued']);
 const queryClient = new QueryClient();
 
@@ -19,6 +21,9 @@ function App() {
   const [batch, setBatch] = useState<Batch | null>(null);
   const [files, setFiles] = useState<File[]>([]);
   const [notice, setNotice] = useState('');
+  const [procurementDoc, setProcurementDoc] = useState<ProcurementDoc | null>(null);
+  const [candidateChoice, setCandidateChoice] = useState<Record<string, string>>({});
+  const [acceptFields, setAcceptFields] = useState(false);
   // client_item_key -> File, so a failed item is retried with its own file regardless of list order
   const fileByKey = useRef(new Map<string, File>());
   const headers = useMemo(() => ({ Authorization: `Bearer ${token}` }), [token]);
@@ -94,7 +99,7 @@ function App() {
     return newBatch.id;
   }, onSuccess: async (id) => {
     const response = await fetch(`/api/v1/upload-batches/${id}`, { headers });
-    setBatch(await response.json() as Batch); setNotice('Оригиналы сохранены. Классификация и разбор полей ожидают следующих этапов.');
+    setBatch(await response.json() as Batch); setNotice('Оригиналы сохранены. Для CSV/XLSX разбор закупок запускается из статуса пакета.');
     setFiles([]); await qc.invalidateQueries({ queryKey: ['projects'] });
   }, onError: (error) => setNotice(error instanceof Error ? error.message : 'Ошибка загрузки') });
   const retryFailed = async () => {
@@ -108,6 +113,34 @@ function App() {
     )));
     const response = await fetch(`/api/v1/upload-batches/${batch.id}`, { headers });
     if (response.ok) setBatch(await response.json() as Batch);
+  };
+  const parseProcurement = async (uploadId: string) => {
+    const response = await fetch('/api/v1/procurement-documents/parse', { method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify({ upload_id: uploadId, doc_kind: 'UPD' }) });
+    if (!response.ok) { setNotice('Не удалось разобрать таблицу. Поддерживаются CSV и XLSX с колонкой наименования.'); return; }
+    const doc = await response.json() as ProcurementDoc; setProcurementDoc(doc); setCandidateChoice({}); setAcceptFields(false); setNotice(`Найдено исходных строк: ${doc.items.length}. Совпадения пока не подтверждены.`);
+  };
+  const commitProcurementReview = async () => {
+    if (!procurementDoc || !acceptFields) { setNotice('Отметьте принятие распознанных полей перед сохранением review.'); return; }
+    const decisions: Record<string, Record<string, string>> = {};
+    for (const item of procurementDoc.items) {
+      const choice = candidateChoice[item.source_row_key];
+      if (choice === '__new__') decisions[item.source_row_key] = { action: 'create_material', canonical_name: item.raw_name };
+      else if (choice) {
+        const candidate = item.candidates.find(row => row.material_id === choice);
+        if (!candidate) continue;
+        const decision: Record<string, string> = { action: 'confirm_existing', material_id: choice };
+        if (candidate.blocking_conflicts.length) {
+          const reason = window.prompt(`Укажите причину подтверждения при конфликте: ${candidate.blocking_conflicts.join(', ')}`);
+          if (!reason?.trim()) return;
+          decision.reason = reason.trim();
+        }
+        decisions[item.source_row_key] = decision;
+      } else decisions[item.source_row_key] = { action: 'leave_unmatched' };
+    }
+    const accepted = procurementDoc.items.flatMap(item => Object.values(item.provenance).map(value => typeof value === 'string' ? value : value.observation_id));
+    const response = await fetch(`/api/v1/staging/${procurementDoc.staging_id}/commit`, { method: 'POST', headers: { ...headers, 'Content-Type': 'application/json', 'Idempotency-Key': `procurement-${crypto.randomUUID()}` }, body: JSON.stringify({ expected_staging_version: procurementDoc.staging_version, accepted_observation_ids: accepted, decisions }) });
+    if (!response.ok) { setNotice(response.status === 409 ? 'Данные review изменились. Разберите документ заново.' : 'Не удалось сохранить review.'); return; }
+    const saved = await response.json() as ProcurementDoc; setProcurementDoc(saved); setNotice('Review сохранён. Подтверждения и новые карточки записаны атомарно.');
   };
   const createProject = async () => {
     const name = window.prompt('Название проекта'); if (!name) return;
@@ -136,7 +169,7 @@ function App() {
   };
   const saveToken = (value: string) => { setToken(value); localStorage.setItem('jaildocs-token', value); };
   return <main>
-    <header><div><p className="eyebrow">ЛОКАЛЬНОЕ ХРАНИЛИЩЕ</p><h1>Документация проекта</h1><p className="sub">Загрузка исходников и контроль статусов пакета</p></div><span className="badge">Этап 1</span></header>
+    <header><div><p className="eyebrow">ЛОКАЛЬНОЕ ХРАНИЛИЩЕ</p><h1>Документация проекта</h1><p className="sub">Загрузка исходников, закупки и контроль статусов пакета</p></div><span className="badge">Этап 2</span></header>
     <section className="panel auth"><label>Токен локальной сессии<input type="password" value={token} onChange={e => saveToken(e.target.value)} placeholder="app_data/config/session.token" autoComplete="off" /></label><small>Токен хранится только в этом браузере и проверяется локальным API.</small></section>
     {token && <>
       {projects.isError && <div className="notice error">{String(projects.error)}</div>}
@@ -149,6 +182,8 @@ function App() {
       </section>
       {notice && <div className="notice">{notice}</div>}
       {batch && <section className="panel"><div className="row"><h2>Статус пакета</h2><span className="muted">{batch.id}</span></div>{batch.items.map(item => <div className="file" key={item.id}><span className={`state ${item.state}`}>{stateLabel(item.state)}</span><div><strong>{item.display_name}</strong>{item.state === 'uploading' && <progress max="100" value={item.progress ?? 0} />}{item.reused && <small>Такой файл уже был загружен — повторно не сохранялся</small>}{item.error && <small>{item.error.message}</small>}</div></div>)}{batch.items.some(item => item.state === 'failed') && <button className="secondary" onClick={() => void retryFailed()}>Повторить ошибочные файлы</button>}</section>}
+      {batch?.items.filter(item => item.upload_id && /\.(csv|xlsx)$/i.test(item.display_name)).map(item => <button className="secondary" key={`parse-${item.id}`} onClick={() => void parseProcurement(item.upload_id!)}>Разобрать закупочную таблицу: {item.display_name}</button>)}
+      {procurementDoc && <section className="panel"><h2>Проверка закупочной таблицы</h2><p className="muted">Исходные значения сохранены с привязкой к строкам. Кандидат не считается подтверждённым совпадением.</p>{procurementDoc.items.map(item => <div className="file procurement-row" key={item.id}><div><strong>{item.raw_name || 'Наименование отсутствует'}</strong><small>{item.raw_quantity ?? 'Количество отсутствует'} {item.raw_unit ?? ''} · {item.raw_article ?? 'без артикула'} · {item.raw_manufacturer ?? 'производитель не указан'}</small>{item.errors.length > 0 && <small className="error-text">Неполные данные: {item.errors.join(', ')}</small>}</div><label><span>Решение</span><select disabled={procurementDoc.staging_state === 'committed'} value={candidateChoice[item.source_row_key] ?? ''} onChange={event => setCandidateChoice(current => ({ ...current, [item.source_row_key]: event.target.value }))}><option value="">Оставить без привязки</option>{item.candidates.map(candidate => <option key={candidate.material_id} value={candidate.material_id}>{candidate.material_name}{candidate.manufacturer ? ` · ${candidate.manufacturer}` : ''} · score {candidate.score.toFixed(2)}{candidate.blocking_conflicts.length ? ` · конфликт: ${candidate.blocking_conflicts.join(', ')}` : ''}</option>)}{item.proposal_available && <option value="__new__">Создать новую карточку</option>}</select>{item.candidates.map(candidate => <small key={`factors-${candidate.material_id}`}>Факторы: {Object.entries(candidate.factors).map(([factor, value]) => `${factor} ${value.toFixed(2)}`).join(' · ') || 'неизвестны'}</small>)}</label></div>)}<label className="review-accept"><input type="checkbox" disabled={procurementDoc.staging_state === 'committed'} checked={acceptFields} onChange={event => setAcceptFields(event.target.checked)} />Проверил и принимаю показанные извлечённые поля</label><button disabled={procurementDoc.staging_state === 'committed'} onClick={() => void commitProcurementReview()}>{procurementDoc.staging_state === 'committed' ? 'Review сохранён' : 'Сохранить решения'}</button></section>}
     </>}
     <footer>JailDocs • Файлы обрабатываются локально • Облачная передача выключена</footer>
   </main>;

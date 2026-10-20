@@ -23,7 +23,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select, update
 
 TEST_DATA = os.environ["JAILDOCS_DATA_DIR"]  # configured once by conftest.py
-HEAD_REVISION = "a7c1e2f3b4d5"
+HEAD_REVISION = "c3d4e5f6a7b8"
 
 
 def auth() -> dict[str, str]:
@@ -167,9 +167,7 @@ def test_worker_drains_jobs_and_marks_items_for_review():
             break
     with SessionLocal() as db:
         states = set(
-            db.scalars(
-                select(UploadBatchItem.state).where(UploadBatchItem.batch_id == batch["id"])
-            )
+            db.scalars(select(UploadBatchItem.state).where(UploadBatchItem.batch_id == batch["id"]))
         )
         stale = db.scalars(select(Job.id).where(Job.state.in_(["queued", "running"]))).all()
     assert states == {"needs_review"}
@@ -255,7 +253,19 @@ def test_datetimes_are_utc_aware_and_base_units_are_seeded():
         assert batch["created_at"].endswith("+00:00")
     with sqlite3.connect(Path(TEST_DATA) / "jaildocs.sqlite3") as connection:
         units = dict(connection.execute("SELECT code, allowed_scale FROM units"))
-    assert units == {"m": 6, "pcs": 0, "pack": 0, "set": 0}
+    assert {key: units[key] for key in ("m", "pcs", "pack", "set")} == {
+        "m": 6,
+        "pcs": 0,
+        "pack": 0,
+        "set": 0,
+    }
+    assert {key: units[key] for key in ("kg", "tonne", "m2", "m3", "l")} == {
+        "kg": 3,
+        "tonne": 3,
+        "m2": 3,
+        "m3": 3,
+        "l": 3,
+    }
 
 
 @pytest.mark.parametrize("state", ["bogus", "processing"])

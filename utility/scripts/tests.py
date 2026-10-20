@@ -36,7 +36,4 @@ else:
         result = subprocess.run(command, cwd=frontend, env=env, check=False)
         if result.returncode:
             raise SystemExit(result.returncode)
-print(
-    "Stage 1 checks passed. Semantic extraction, Windows smoke, and later domain "
-    "stages remain pending."
-)
+print("Checks passed. Windows runtime smoke and later domain stages remain pending.")

@@ -1,7 +1,7 @@
 # REST API
 
 База `/api/v1`; UUID, UTC datetime, ISO date, decimal строки и error envelope.
-OpenAPI snapshot соответствует stage-1 локальному API. Только intake и project
+OpenAPI snapshot соответствует этапам 1–2. Intake, project и procurement
 routes выполняют реальные операции; предметные операции последующих этапов
 закрыты и возвращают 501. Полный маршрутный каталог — SPEC.md §§21–22 и 37.
 
@@ -9,7 +9,7 @@ routes выполняют реальные операции; предметны�
 | --- | --- |
 | 0 | Контрактный каркас и MCP stdio |
 | 1 | GET health/session/projects/zones/crews/materials/units/batches/jobs; POST projects/zones/crews/materials/units/batches/uploads/ingest/auto/backups |
-| 2 | procurement/rows/match/material CRUD и review; staging commit с accepted observations |
+| 2 | POST `/procurement-documents/parse`, GET `/procurement-documents/{id}`, staging commit с accepted observations и decisions |
 | 3 | quality-documents/quality-links/batch-quality-links, supply-lots, design-documents/revisions/set-current |
 | 4 | POST search; lexical и optional vector generation |
 | 5 | actual-work CRUD/confirm; обратные сведения материала |
@@ -41,9 +41,16 @@ client_item_key; project scope вычисляется по пакету и пр�
 GET batch возвращает состояние и отдельную ошибку каждой позиции. Запись файла,
 UploadEvent, ImportComponent, Job, OutboxEvent и Staging фиксируются как один
 доменный пакет после проверки SHA-256. Worker завершает intake в needs_review.
-Классификатор и извлечение полей будут подключены в этапах 2–3.
+Табличное извлечение CSV/XLSX закупок доступно на этапе 2 через POST
+`/procurement-documents/parse` с `upload_id` и `doc_kind`. GET документа возвращает
+каждую строку, raw поля, единицу, ошибки, anchors/provenance и explainable candidates.
+POST `/staging/{id}/commit` требует `expected_staging_version`, принятые observation IDs,
+решения по строкам и `Idempotency-Key`. Повтор того же тела возвращает прежний результат;
+конфликт версии — 409. Сопоставление отдельно от принятия полей; создание карточки и
+подтверждение существующей карточки фиксируются с ReviewEvent в одной транзакции.
+PDF/OCR и универсальная классификация остаются следующими этапами.
 
-В stage 1 API привязан к loopback, проверяет Host, локальный bearer token,
+API привязан к loopback, проверяет Host, локальный bearer token,
 Origin и ProjectAccess. Первый token создаётся в app_data/config/session.token;
 проектный доступ проверяется на каждом чтении и изменении.
 Инпуты подтверждения не принимают actor_id/confirmed_by. При проверке DTO extra

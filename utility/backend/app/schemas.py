@@ -180,6 +180,14 @@ class CreateCrew(Contract):
 class CreateMaterial(Contract):
     project_id: UUID
     name: Text
+    manufacturer: Text | None = None
+    brand: Text | None = None
+    model: Text | None = None
+    article: Text | None = None
+    unit_id: UUID | None = None
+    material_group: Text | None = None
+    technical_identity: dict[str, JsonValue] | None = None
+    notes: str | None = None
 
 
 class CreateUnit(Contract):
@@ -198,6 +206,11 @@ class CommitStaging(Contract):
     expected_staging_version: Version
     accepted_observation_ids: list[UUID]
     decisions: dict[str, JsonValue]
+
+
+class ParseProcurement(Contract):
+    upload_id: UUID
+    doc_kind: Literal["UPD", "invoice", "delivery_note"] = "UPD"
 
 
 class ErrorDetail(Contract):
@@ -248,6 +261,6 @@ class MCPEnvelope(Contract):
 
 class Health(Contract):
     status: Literal["ready"] = "ready"
-    stage: Literal[1] = 1
+    stage: Literal[2] = 2
     spec_version: Literal["1.4"] = "1.4"
     persistence_enabled: Literal[True] = True

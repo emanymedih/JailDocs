@@ -99,6 +99,22 @@ class Material(Base):
         ForeignKey("projects.id", ondelete="CASCADE"), index=True
     )
     name: Mapped[str] = mapped_column(String(500), nullable=False)
+    manufacturer: Mapped[str | None] = mapped_column(String(240))
+    brand: Mapped[str | None] = mapped_column(String(240))
+    model: Mapped[str | None] = mapped_column(String(240))
+    article: Mapped[str | None] = mapped_column(String(240))
+    unit_id: Mapped[str | None] = mapped_column(ForeignKey("units.id", ondelete="RESTRICT"))
+    material_group: Mapped[str | None] = mapped_column(String(120))
+    technical_identity_json: Mapped[str | None] = mapped_column(Text)
+    notes: Mapped[str | None] = mapped_column(Text)
+    is_active: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default="1"
+    )
+    review_status: Mapped[str] = mapped_column(
+        String(24), nullable=False, default="reviewed", server_default="reviewed"
+    )
+    provenance_map: Mapped[str | None] = mapped_column(Text)
+    row_version: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default="1")
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=now_utc)
 
 
@@ -252,9 +268,7 @@ class ExtractionRun(Base):
     __tablename__ = "extraction_runs"
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
     job_id: Mapped[str] = mapped_column(ForeignKey("jobs.id", ondelete="RESTRICT"), index=True)
-    component_id: Mapped[str | None] = mapped_column(
-        ForeignKey("import_components.id")
-    )
+    component_id: Mapped[str | None] = mapped_column(ForeignKey("import_components.id"))
     method: Mapped[str | None] = mapped_column(String(40))
     parser_or_model: Mapped[str | None] = mapped_column(String(120))
     parser_version: Mapped[str | None] = mapped_column(String(80))
@@ -273,12 +287,8 @@ class FieldObservation(Base):
     upload_event_id: Mapped[str] = mapped_column(
         ForeignKey("upload_events.id", ondelete="RESTRICT"), index=True
     )
-    extraction_run_id: Mapped[str | None] = mapped_column(
-        ForeignKey("extraction_runs.id")
-    )
-    component_id: Mapped[str | None] = mapped_column(
-        ForeignKey("import_components.id")
-    )
+    extraction_run_id: Mapped[str | None] = mapped_column(ForeignKey("extraction_runs.id"))
+    component_id: Mapped[str | None] = mapped_column(ForeignKey("import_components.id"))
     actor_id: Mapped[str | None] = mapped_column(ForeignKey("actors.id"))
     record_key: Mapped[str | None] = mapped_column(String(240))
     field_path: Mapped[str] = mapped_column(String(240), nullable=False)
@@ -301,12 +311,8 @@ class Staging(Base):
     upload_event_id: Mapped[str] = mapped_column(
         ForeignKey("upload_events.id", ondelete="RESTRICT"), index=True
     )
-    component_id: Mapped[str | None] = mapped_column(
-        ForeignKey("import_components.id")
-    )
-    extraction_run_id: Mapped[str | None] = mapped_column(
-        ForeignKey("extraction_runs.id")
-    )
+    component_id: Mapped[str | None] = mapped_column(ForeignKey("import_components.id"))
+    extraction_run_id: Mapped[str | None] = mapped_column(ForeignKey("extraction_runs.id"))
     version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     state: Mapped[str] = mapped_column(String(32), nullable=False, default="needs_review")
     proposed_fields_json: Mapped[str | None] = mapped_column(Text)
@@ -345,6 +351,63 @@ class IdempotencyRecord(Base):
     request_hash: Mapped[str] = mapped_column(String(64), nullable=False)
     result_id: Mapped[str] = mapped_column(String(36), nullable=False)
     __table_args__ = (UniqueConstraint("actor_id", "operation", "key"),)
+
+
+class ProcurementDocument(Base):
+    __tablename__ = "procurement_documents"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    project_id: Mapped[str] = mapped_column(
+        ForeignKey("projects.id", ondelete="RESTRICT"), index=True
+    )
+    component_id: Mapped[str] = mapped_column(
+        ForeignKey("import_components.id", ondelete="RESTRICT"), unique=True
+    )
+    blob_id: Mapped[str] = mapped_column(ForeignKey("blobs.id", ondelete="RESTRICT"))
+    doc_kind: Mapped[str] = mapped_column(String(24), nullable=False)
+    extraction_status: Mapped[str] = mapped_column(String(24), nullable=False, default="parsed")
+    provenance_map: Mapped[str] = mapped_column(Text, nullable=False, default="{}")
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=now_utc)
+
+
+class ProcurementItem(Base):
+    __tablename__ = "procurement_items"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    procurement_document_id: Mapped[str] = mapped_column(
+        ForeignKey("procurement_documents.id", ondelete="RESTRICT"), index=True
+    )
+    source_row_key: Mapped[str] = mapped_column(String(240), nullable=False)
+    line_no: Mapped[str | None] = mapped_column(String(120))
+    raw_name: Mapped[str] = mapped_column(Text, nullable=False)
+    raw_article: Mapped[str | None] = mapped_column(String(240))
+    raw_manufacturer: Mapped[str | None] = mapped_column(String(240))
+    quantity_scaled: Mapped[int | None] = mapped_column(Integer)
+    unit_id: Mapped[str | None] = mapped_column(ForeignKey("units.id", ondelete="RESTRICT"))
+    raw_quantity: Mapped[str | None] = mapped_column(String(120))
+    raw_unit: Mapped[str | None] = mapped_column(String(120))
+    material_id: Mapped[str | None] = mapped_column(ForeignKey("materials.id", ondelete="RESTRICT"))
+    match_status: Mapped[str] = mapped_column(String(24), nullable=False, default="unmatched")
+    review_status: Mapped[str] = mapped_column(String(24), nullable=False, default="needs_review")
+    provenance_map: Mapped[str] = mapped_column(Text, nullable=False, default="{}")
+    errors_json: Mapped[str] = mapped_column(Text, nullable=False, default="[]")
+    __table_args__ = (UniqueConstraint("procurement_document_id", "source_row_key"),)
+
+
+class MaterialMatchCandidate(Base):
+    __tablename__ = "material_match_candidates"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    procurement_item_id: Mapped[str] = mapped_column(
+        ForeignKey("procurement_items.id", ondelete="CASCADE"), index=True
+    )
+    material_id: Mapped[str] = mapped_column(
+        ForeignKey("materials.id", ondelete="RESTRICT"), index=True
+    )
+    score: Mapped[float] = mapped_column(Float, nullable=False)
+    factors_json: Mapped[str] = mapped_column(Text, nullable=False)
+    blocking_conflicts_json: Mapped[str] = mapped_column(Text, nullable=False)
+    matcher_version: Mapped[str] = mapped_column(String(40), nullable=False)
+    decision: Mapped[str] = mapped_column(String(24), nullable=False, default="candidate")
+    review_state: Mapped[str] = mapped_column(String(24), nullable=False, default="needs_review")
+    __table_args__ = (UniqueConstraint("procurement_item_id", "material_id", "matcher_version"),)
 
 
 class OutboxEvent(Base):

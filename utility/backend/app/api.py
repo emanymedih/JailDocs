@@ -1,8 +1,9 @@
 # ruff: noqa: B008
-"""Stage 1 local API: project-scoped intake, immutable sources, persisted jobs."""
+"""Local API: project-scoped intake, immutable sources, and reviewed procurement imports."""
 
 import asyncio
 import hashlib
+import json
 import logging
 import os
 import threading
@@ -31,7 +32,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from app import schemas as s
-from app.db import SessionLocal, engine
+from app.db import SessionLocal, data_dir, engine
 from app.errors import AppError, conflict, not_found, validation
 from app.models import (
     Actor,
@@ -43,6 +44,7 @@ from app.models import (
     Job,
     Material,
     OutboxEvent,
+    ProcurementDocument,
     Project,
     ProjectAccess,
     ProjectDiscipline,
@@ -60,6 +62,11 @@ from app.security import (
     require_owner,
     require_project_access,
     token_path,
+)
+from app.services.domain.procurement import (
+    commit_document_review,
+    parse_document,
+    read_document,
 )
 from app.storage import MAX_FILE_BYTES, backup, backup_path, save_blob, validate_upload
 
@@ -147,7 +154,7 @@ def claim_next_job(db: Session) -> str | None:
 
 
 def complete_intake_job(db: Session, job_id: str) -> None:
-    """Stage 1 has no parser: record the source and hand it to review."""
+    """Record the source for its supported domain parser or manual classification review."""
     job = db.get(Job, job_id)
     if job is None or job.state != "running" or job.lease_owner != WORKER_ID:
         db.rollback()
@@ -283,9 +290,7 @@ def envelope_response(
     field_path: str | None = None,
 ) -> JSONResponse:
     envelope = s.ErrorEnvelope(
-        error=s.ErrorDetail(
-            code=code, message=message, retryable=retryable, field_path=field_path
-        ),
+        error=s.ErrorDetail(code=code, message=message, retryable=retryable, field_path=field_path),
         request_id=request_id_of(request),
     )
     return JSONResponse(status_code=status, content=envelope.model_dump(mode="json"))
@@ -404,7 +409,7 @@ def remember_idempotent(
 
 @app.get("/api/v1/health")
 def health() -> dict[str, object]:
-    return {"status": "ready", "stage": 1, "persistence_enabled": True, "spec_version": "1.4"}
+    return {"status": "ready", "stage": 2, "persistence_enabled": True, "spec_version": "1.4"}
 
 
 @app.get("/api/v1/session")
@@ -546,7 +551,24 @@ def create_material(
 ) -> dict[str, str]:
     project_id = str(body.project_id)
     require_project_access(db, actor, project_id)
-    row = Material(project_id=project_id, name=body.name)
+    unit_id = str(body.unit_id) if body.unit_id is not None else None
+    if unit_id is not None and db.get(Unit, unit_id) is None:
+        raise validation("Unknown measurement unit", "unit_id")
+    row = Material(
+        project_id=project_id,
+        name=body.name,
+        manufacturer=body.manufacturer,
+        brand=body.brand,
+        model=body.model,
+        article=body.article,
+        unit_id=unit_id,
+        material_group=body.material_group,
+        technical_identity_json=json.dumps(body.technical_identity, ensure_ascii=False)
+        if body.technical_identity is not None
+        else None,
+        notes=body.notes,
+        review_status="reviewed",
+    )
     db.add(row)
     db.commit()
     return {"id": row.id, "project_id": row.project_id, "name": row.name}
@@ -676,6 +698,7 @@ def batch_result(db: Session, batch: UploadBatch) -> dict[str, object]:
                 "client_item_key": item.client_item_key,
                 "display_name": item.display_name,
                 "state": item.state,
+                "upload_id": item.upload_event_id,
                 "reused": item.reused,
                 "error": {"code": item.error_code, "message": item.error_message}
                 if item.error_code
@@ -764,7 +787,7 @@ def persist_upload(
         select(ImportComponent).where(
             ImportComponent.project_id == project_id,
             ImportComponent.blob_id == blob.id,
-            ImportComponent.kind == "unknown",
+            ImportComponent.kind.in_(("unknown", "procurement")),
             ImportComponent.component_key == "whole",
         )
     )
@@ -1018,12 +1041,55 @@ def get_job(
 RESPONSES: dict[int | str, dict[str, Any]] = {501: {"description": "Implemented in a later stage"}}
 
 
-@app.post("/api/v1/staging/{staging_id}/commit", responses=RESPONSES, status_code=501)
-def commit(staging_id: UUID, body: s.CommitStaging) -> JSONResponse:
-    del staging_id, body
-    return JSONResponse(
-        status_code=501, content={"detail": "Review commit is implemented in stage 2"}
+@app.post("/api/v1/procurement-documents/parse", status_code=201)
+def parse_procurement(
+    body: s.ParseProcurement,
+    actor: Actor = Depends(authenticate),
+    db: Session = Depends(get_db),
+) -> dict[str, object]:
+    document = parse_document(db, actor, str(body.upload_id), body.doc_kind, data_dir())
+    return read_document(db, actor, document.id)
+
+
+@app.get("/api/v1/procurement-documents/{document_id}")
+def get_procurement_document(
+    document_id: UUID,
+    actor: Actor = Depends(authenticate),
+    db: Session = Depends(get_db),
+) -> dict[str, object]:
+    return read_document(db, actor, str(document_id))
+
+
+@app.post("/api/v1/staging/{staging_id}/commit")
+def commit(
+    staging_id: UUID,
+    body: s.CommitStaging,
+    request: Request,
+    actor: Actor = Depends(authenticate),
+    db: Session = Depends(get_db),
+) -> dict[str, object]:
+    staging = db.get(Staging, str(staging_id))
+    if staging is None:
+        raise not_found("Staging")
+    require_project_access(db, actor, staging.project_id)
+    digest = body_digest(body)
+    replay = replay_idempotent(db, actor, "procurement_review", request, digest)
+    if replay is not None:
+        document = db.get(ProcurementDocument, replay)
+        if document is None:
+            raise conflict("Stored review result is no longer available", "IDEMPOTENCY_CONFLICT")
+        return read_document(db, actor, document.id)
+    document = commit_document_review(
+        db,
+        actor,
+        staging,
+        body.expected_staging_version,
+        {str(value) for value in body.accepted_observation_ids},
+        body.decisions,
     )
+    remember_idempotent(db, actor, "procurement_review", request, digest, document.id)
+    db.commit()
+    return read_document(db, actor, document.id)
 
 
 @app.post("/api/v1/search", responses=RESPONSES, status_code=501)
