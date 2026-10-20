@@ -11,6 +11,7 @@ dependencies = [
   "sqlalchemy==2.0.48",
   "alembic==1.18.4",
   "python-multipart==0.0.30",
+  "pypdf==6.10.0",
 ]
 
 [dependency-groups]

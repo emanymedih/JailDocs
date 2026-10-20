@@ -392,6 +392,33 @@ class ProcurementItem(Base):
     __table_args__ = (UniqueConstraint("procurement_document_id", "source_row_key"),)
 
 
+class ProjectMaterialPosition(Base):
+    """Stable project registry row created for each parsed procurement source row."""
+
+    __tablename__ = "project_material_positions"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    project_id: Mapped[str] = mapped_column(
+        ForeignKey("projects.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    source_procurement_item_id: Mapped[str] = mapped_column(
+        ForeignKey("procurement_items.id", ondelete="RESTRICT"), nullable=False, unique=True
+    )
+    display_name: Mapped[str] = mapped_column(Text, nullable=False)
+    kind: Mapped[str] = mapped_column(String(20), nullable=False, default="unknown")
+    material_id: Mapped[str | None] = mapped_column(
+        ForeignKey("materials.id", ondelete="RESTRICT")
+    )
+    review_status: Mapped[str] = mapped_column(
+        String(24), nullable=False, default="needs_review"
+    )
+    provenance_map: Mapped[str] = mapped_column(Text, nullable=False, default="{}")
+    row_version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=now_utc)
+    __table_args__ = (
+        Index("ix_project_material_positions_project_status", "project_id", "review_status"),
+    )
+
+
 class MaterialMatchCandidate(Base):
     __tablename__ = "material_match_candidates"
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)

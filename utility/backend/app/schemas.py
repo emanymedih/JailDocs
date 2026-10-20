@@ -213,6 +213,27 @@ class ParseProcurement(Contract):
     doc_kind: Literal["UPD", "invoice", "delivery_note"] = "UPD"
 
 
+class ManualPdfRow(Contract):
+    page: Annotated[int, Field(strict=True, ge=1, le=200)]
+    name: Text
+    line_no: Text | None = None
+    article: Text | None = None
+    manufacturer: Text | None = None
+    quantity: Text | None = None
+    unit: Text | None = None
+
+
+class ManualProcurementRows(Contract):
+    upload_id: UUID
+    doc_kind: Literal["UPD", "invoice", "delivery_note"] = "UPD"
+    rows: Annotated[list[ManualPdfRow], Field(min_length=1, max_length=1000)]
+
+
+class SetPositionKind(Contract):
+    kind: Literal["material", "equipment", "unknown"]
+    expected_version: Version
+
+
 class ErrorDetail(Contract):
     code: Text
     message: Text

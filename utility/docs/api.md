@@ -9,8 +9,8 @@ routes выполняют реальные операции; предметны�
 | --- | --- |
 | 0 | Контрактный каркас и MCP stdio |
 | 1 | GET health/session/projects/zones/crews/materials/units/batches/jobs; POST projects/zones/crews/materials/units/batches/uploads/ingest/auto/backups |
-| 2 | POST `/procurement-documents/parse`, GET `/procurement-documents/{id}`, staging commit с accepted observations и decisions |
-| 3 | quality-documents/quality-links/batch-quality-links, supply-lots, design-documents/revisions/set-current |
+| 2 | POST `/procurement-documents/parse` и `/manual-rows`; GET `/procurement-documents/{id}` и `/{id}/file`; GET/PATCH `/project-material-positions`; staging commit с accepted observations и decisions |
+| 3 | quality-documents/position-quality-links/batch-quality-links, supply-lots, design-documents/revisions/set-current, документы и экспорт позиции |
 | 4 | POST search; lexical и optional vector generation |
 | 5 | actual-work CRUD/confirm; обратные сведения материала |
 | 6 | working-documents, contexts, current/file, revisions/file, upload-ticket, rollback, templates |
@@ -41,14 +41,25 @@ client_item_key; project scope вычисляется по пакету и пр�
 GET batch возвращает состояние и отдельную ошибку каждой позиции. Запись файла,
 UploadEvent, ImportComponent, Job, OutboxEvent и Staging фиксируются как один
 доменный пакет после проверки SHA-256. Worker завершает intake в needs_review.
-Табличное извлечение CSV/XLSX закупок доступно на этапе 2 через POST
+Разбор CSV/XLSX и текстовых PDF доступен на этапе 2 через POST
 `/procurement-documents/parse` с `upload_id` и `doc_kind`. GET документа возвращает
-каждую строку, raw поля, единицу, ошибки, anchors/provenance и explainable candidates.
+каждую строку, `registry_position_id`, raw поля, единицу, ошибки, anchors/provenance
+и explainable candidates. Реестр позиций проекта виден до review через GET
+`/project-material-positions`; PATCH классифицирует выбранную позицию с
+`expected_version`. GET `/{id}` показывает источник и статус документов
+`rules_not_configured` до этапа 3. Исходный УПД доступен отдельно через
+GET `/procurement-documents/{id}/file` после проверки project ACL и hash.
+Загруженный PDF до успешного разбора можно открыть через
+GET `/uploads/{upload_id}/file` с теми же ограничениями.
 POST `/staging/{id}/commit` требует `expected_staging_version`, принятые observation IDs,
 решения по строкам и `Idempotency-Key`. Повтор того же тела возвращает прежний результат;
 конфликт версии — 409. Сопоставление отдельно от принятия полей; создание карточки и
 подтверждение существующей карточки фиксируются с ReviewEvent в одной транзакции.
-PDF/OCR и универсальная классификация остаются следующими этапами.
+Скан без текстового слоя даёт `OCR_REQUIRED`. Через POST
+`/procurement-documents/manual-rows` владелец вводит строки с номером страницы,
+а приложение сохраняет actor/manual observations; несуществующую страницу
+отклоняет. Автоматический OCR, документы качества и индикатор достаточности
+относятся к следующим этапам.
 
 API привязан к loopback, проверяет Host, локальный bearer token,
 Origin и ProjectAccess. Первый token создаётся в app_data/config/session.token;

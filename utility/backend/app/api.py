@@ -22,7 +22,7 @@ from alembic.runtime.migration import MigrationContext
 from alembic.script import ScriptDirectory
 from fastapi import Depends, FastAPI, File, Request, Response, UploadFile
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from sqlalchemy import func, select, update
@@ -48,6 +48,7 @@ from app.models import (
     Project,
     ProjectAccess,
     ProjectDiscipline,
+    ProjectMaterialPosition,
     Staging,
     Unit,
     UploadBatch,
@@ -67,8 +68,10 @@ from app.services.domain.procurement import (
     commit_document_review,
     parse_document,
     read_document,
+    read_project_positions,
+    set_position_kind,
 )
-from app.storage import MAX_FILE_BYTES, backup, backup_path, save_blob, validate_upload
+from app.storage import MAX_FILE_BYTES, backup, backup_path, file_sha256, save_blob, validate_upload
 
 logger = logging.getLogger("jaildocs")
 
@@ -1051,6 +1054,21 @@ def parse_procurement(
     return read_document(db, actor, document.id)
 
 
+@app.post("/api/v1/procurement-documents/manual-rows", status_code=201)
+def add_manual_procurement_rows(
+    body: s.ManualProcurementRows,
+    actor: Actor = Depends(authenticate),
+    db: Session = Depends(get_db),
+) -> dict[str, object]:
+    if actor.principal != "owner_ui":
+        raise validation("Manual source rows require owner review")
+    rows: list[dict[str, str | int | None]] = [row.model_dump() for row in body.rows]
+    document = parse_document(
+        db, actor, str(body.upload_id), body.doc_kind, data_dir(), manual_rows=rows
+    )
+    return read_document(db, actor, document.id)
+
+
 @app.get("/api/v1/procurement-documents/{document_id}")
 def get_procurement_document(
     document_id: UUID,
@@ -1058,6 +1076,87 @@ def get_procurement_document(
     db: Session = Depends(get_db),
 ) -> dict[str, object]:
     return read_document(db, actor, str(document_id))
+
+
+@app.get("/api/v1/procurement-documents/{document_id}/file")
+def open_procurement_source(
+    document_id: UUID,
+    actor: Actor = Depends(authenticate),
+    db: Session = Depends(get_db),
+) -> FileResponse:
+    document = db.get(ProcurementDocument, str(document_id))
+    if document is None:
+        raise not_found("Procurement document")
+    require_project_access(db, actor, document.project_id)
+    component = db.get(ImportComponent, document.component_id)
+    event = db.get(UploadEvent, component.upload_event_id) if component is not None else None
+    if event is None or event.blob_id != document.blob_id:
+        raise AppError(500, "BROKEN_SOURCE", "Source metadata is incomplete")
+    return _verified_upload_file(db, event)
+
+
+def _verified_upload_file(db: Session, event: UploadEvent) -> FileResponse:
+    blob = db.get(Blob, event.blob_id)
+    if blob is None:
+        raise AppError(500, "BROKEN_SOURCE", "Source metadata is incomplete")
+    path = data_dir() / "blobs" / blob.sha256[:2] / blob.sha256 / "content"
+    if not path.is_file() or file_sha256(path) != blob.sha256:
+        raise AppError(500, "BROKEN_BLOB", "Stored source failed hash verification")
+    is_pdf = event.display_name.casefold().endswith(".pdf")
+    return FileResponse(
+        path,
+        media_type="application/pdf" if is_pdf else "application/octet-stream",
+        filename=event.display_name,
+        content_disposition_type="inline" if is_pdf else "attachment",
+    )
+
+
+@app.get("/api/v1/uploads/{upload_id}/file")
+def open_uploaded_source(
+    upload_id: UUID,
+    actor: Actor = Depends(authenticate),
+    db: Session = Depends(get_db),
+) -> FileResponse:
+    event = db.get(UploadEvent, str(upload_id))
+    if event is None:
+        raise not_found("Upload")
+    require_project_access(db, actor, event.project_id)
+    return _verified_upload_file(db, event)
+
+
+@app.get("/api/v1/project-material-positions")
+def list_project_material_positions(
+    project_id: UUID,
+    actor: Actor = Depends(authenticate),
+    db: Session = Depends(get_db),
+) -> list[dict[str, object]]:
+    return read_project_positions(db, actor, str(project_id))
+
+
+@app.get("/api/v1/project-material-positions/{position_id}")
+def get_project_material_position(
+    position_id: UUID,
+    actor: Actor = Depends(authenticate),
+    db: Session = Depends(get_db),
+) -> dict[str, object]:
+    position = db.get(ProjectMaterialPosition, str(position_id))
+    if position is None:
+        raise not_found("Project material position")
+    return next(
+        row
+        for row in read_project_positions(db, actor, position.project_id)
+        if row["id"] == str(position_id)
+    )
+
+
+@app.patch("/api/v1/project-material-positions/{position_id}")
+def classify_project_material_position(
+    position_id: UUID,
+    body: s.SetPositionKind,
+    actor: Actor = Depends(authenticate),
+    db: Session = Depends(get_db),
+) -> dict[str, object]:
+    return set_position_kind(db, actor, str(position_id), body.kind, body.expected_version)
 
 
 @app.post("/api/v1/staging/{staging_id}/commit")

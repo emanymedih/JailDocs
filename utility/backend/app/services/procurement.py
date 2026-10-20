@@ -14,6 +14,8 @@ from decimal import Decimal, InvalidOperation
 from typing import Any
 from xml.etree import ElementTree
 
+from pypdf import PdfReader
+
 
 @dataclass(frozen=True)
 class SourceRow:
@@ -259,7 +261,7 @@ def _cell_value(row: list[str], columns: dict[str, int], key: str) -> str:
 
 
 def parse_procurement_table(filename: str, content: bytes) -> list[SourceRow]:
-    """Parse CSV or XLSX tabular rows while preserving physical row identity."""
+    """Parse tabular rows, keeping the physical page/sheet/line as source identity."""
     suffix = filename.rsplit(".", 1)[-1].casefold() if "." in filename else ""
     if suffix == "csv":
         rows, kind = _rows_from_csv(content)
@@ -270,7 +272,71 @@ def parse_procurement_table(filename: str, content: bytes) -> list[SourceRow]:
             for sheet, rows in _xlsx_rows(content)
             for parsed in _parse_table(rows, f"xlsx:{sheet}")
         ]
-    raise ValueError("Procurement table parser supports CSV and XLSX files")
+    if suffix == "pdf":
+        reader = PdfReader(io.BytesIO(content), strict=True)
+        if len(reader.pages) > 200:
+            raise ValueError("PDF exceeds the 200-page inspection limit")
+        result: list[SourceRow] = []
+        for page_no, page in enumerate(reader.pages, start=1):
+            text = ""
+            if "/Contents" in page:
+                text = page.extract_text(extraction_mode="layout") or ""
+            if not text.strip():
+                raise ValueError(f"Page {page_no} has no selectable text; OCR is required")
+            lines = [re.split(r"\s{2,}", line.strip()) for line in text.splitlines()]
+            if not any("name" in {_field(cell) for cell in line} for line in lines[:10]):
+                raise ValueError(f"Page {page_no} has no reviewable table header")
+            result.extend(_parse_table(lines, f"pdf:p{page_no}"))
+        if not result:
+            raise ValueError("PDF contains no reviewable procurement lines")
+        return result
+    raise ValueError("Procurement table parser supports CSV, XLSX and text PDF files")
+
+
+def manual_pdf_rows(content: bytes, rows: list[dict[str, str | int | None]]) -> list[SourceRow]:
+    """Map owner-entered PDF lines to explicit page anchors, without guessing missing data."""
+    reader = PdfReader(io.BytesIO(content), strict=True)
+    if len(reader.pages) > 200:
+        raise ValueError("PDF exceeds the 200-page inspection limit")
+    output: list[SourceRow] = []
+    for index, row in enumerate(rows, start=1):
+        page = row["page"]
+        if not isinstance(page, int) or not 1 <= page <= len(reader.pages):
+            raise ValueError("Manual row references an invalid PDF page")
+        name = str(row.get("name") or "").strip()
+        if not name:
+            raise ValueError("Manual row requires a source name")
+        quantity = str(row["quantity"]).strip() if row.get("quantity") is not None else None
+        scaled, quantity_error = _quantity(quantity)
+        raw_values = {
+            "name": name,
+            "line_no": row.get("line_no"),
+            "article": row.get("article"),
+            "manufacturer": row.get("manufacturer"),
+            "quantity": quantity,
+            "unit": row.get("unit"),
+        }
+        anchors: dict[str, dict[str, str | int]] = {}
+        for key, value in raw_values.items():
+            if value is not None and str(value).strip():
+                anchors[key] = {"kind": "pdf", "source": f"pdf:p{page}", "page": page, "row": index}
+        output.append(
+            SourceRow(
+                source_row_key=f"pdf:p{page}:manual:r{index}",
+                line_no=str(row["line_no"]).strip() if row.get("line_no") else None,
+                raw_name=name,
+                raw_article=str(row["article"]).strip() if row.get("article") else None,
+                raw_manufacturer=str(row["manufacturer"]).strip()
+                if row.get("manufacturer")
+                else None,
+                raw_quantity=quantity,
+                raw_unit=str(row["unit"]).strip() if row.get("unit") else None,
+                quantity_scaled=scaled,
+                field_anchors=anchors,
+                errors=(quantity_error,) if quantity_error else (),
+            )
+        )
+    return output
 
 
 def _tokens(value: str) -> set[str]:

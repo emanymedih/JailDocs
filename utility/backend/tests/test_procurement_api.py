@@ -1,13 +1,25 @@
 """B02 end-to-end parsing, candidate review, provenance and idempotent commit."""
 
 import os
+import sqlite3
+import subprocess
+import sys
+from io import BytesIO
 from pathlib import Path
 from uuid import uuid4
 
+import pytest
 from app.api import app
 from app.db import SessionLocal
-from app.models import Material, ProjectAccess, ReviewEvent
+from app.models import (
+    FieldObservation,
+    Material,
+    ProjectAccess,
+    ProjectMaterialPosition,
+    ReviewEvent,
+)
 from fastapi.testclient import TestClient
+from pypdf import PdfWriter
 from sqlalchemy import delete, func, select
 
 TEST_DATA = Path(os.environ["JAILDOCS_DATA_DIR"])
@@ -19,7 +31,9 @@ def headers() -> dict[str, str]:
     return {"Authorization": f"Bearer {token}"}
 
 
-def upload_csv(client: TestClient, filename: str) -> tuple[dict, dict]:
+def upload_csv(
+    client: TestClient, filename: str, content: bytes | None = None
+) -> tuple[dict, dict]:
     auth = headers()
     project = client.post(
         "/api/v1/projects", headers=auth, json={"name": f"Procurement {uuid4()}"}
@@ -38,11 +52,18 @@ def upload_csv(client: TestClient, filename: str) -> tuple[dict, dict]:
             "items": [{"client_item_key": "procurement", "display_name": filename}],
         },
     ).json()
-    content = (FIXTURES / filename).read_bytes()
+    if content is None:
+        content = (FIXTURES / filename).read_bytes()
     uploaded = client.post(
         f"/api/v1/uploads?batch_id={batch['id']}&client_item_key=procurement",
         headers=auth,
-        files={"file": (filename, content, "text/csv")},
+        files={
+            "file": (
+                filename,
+                content,
+                "application/pdf" if filename.endswith("pdf") else "text/csv",
+            )
+        },
     )
     assert uploaded.status_code == 201, uploaded.text
     return project, uploaded.json()
@@ -89,6 +110,17 @@ def test_a02_parse_keeps_ten_rows_and_review_commit_is_atomic_and_idempotent():
         assert parsed["items"][-1]["review_status"] == "incomplete"
         assert parsed["items"][0]["candidates"]
         assert parsed["items"][0]["material_id"] is None
+        positions_before = {row["registry_position_id"] for row in parsed["items"]}
+        assert len(positions_before) == 10
+        registry = client.get(
+            "/api/v1/project-material-positions",
+            headers=headers(),
+            params={"project_id": project["id"]},
+        )
+        assert registry.status_code == 200, registry.text
+        assert {row["id"] for row in registry.json()} == positions_before
+        assert all(row["document_status"] == "rules_not_configured" for row in registry.json())
+        assert all(row["material_id"] is None for row in registry.json())
         assert len(parsed["items"][0]["provenance"]) == 6
         parsed_again = client.post(
             "/api/v1/procurement-documents/parse",
@@ -96,6 +128,9 @@ def test_a02_parse_keeps_ten_rows_and_review_commit_is_atomic_and_idempotent():
             json={"upload_id": upload["upload_id"], "doc_kind": "UPD"},
         )
         assert parsed_again.json()["id"] == parsed["id"]
+        assert {
+            row["registry_position_id"] for row in parsed_again.json()["items"]
+        } == positions_before
         accepted = sorted(
             observation_id
             for item in parsed["items"]
@@ -120,6 +155,12 @@ def test_a02_parse_keeps_ten_rows_and_review_commit_is_atomic_and_idempotent():
         assert same.status_code == 200
         final = same.json()
         assert final["items"][0]["material_id"] == first["candidates"][0]["material_id"]
+        first_position = client.get(
+            f"/api/v1/project-material-positions/{first['registry_position_id']}",
+            headers=headers(),
+        ).json()
+        assert first_position["material_id"] == final["items"][0]["material_id"]
+        assert first_position["id"] in positions_before
         with SessionLocal() as db:
             assert db.scalar(select(func.count()).select_from(ReviewEvent)) == 1
             assert (
@@ -157,6 +198,7 @@ def test_uc01_fourteen_rows_separate_candidates_proposals_and_unmatched():
         assert sum(item["proposal_available"] for item in items) == 2
         assert sum(not item["candidates"] and not item["proposal_available"] for item in items) == 2
         assert all(item["material_id"] is None for item in items)
+        assert len({item["registry_position_id"] for item in items}) == 14
         accepted = sorted(
             observation_id for item in items for observation_id in item["provenance"].values()
         )
@@ -230,3 +272,211 @@ def test_conflicting_token_candidate_is_visible_but_never_auto_confirmed():
             db.commit()
         scoped = client.get(f"/api/v1/procurement-documents/{parsed['id']}", headers=auth)
         assert scoped.status_code == 404
+        hidden = client.get(
+            f"/api/v1/project-material-positions/{bracket['registry_position_id']}",
+            headers=auth,
+        )
+        assert hidden.status_code == 404
+        source = client.get(f"/api/v1/procurement-documents/{parsed['id']}/file", headers=auth)
+        assert source.status_code == 404
+        assert (
+            client.get(f"/api/v1/uploads/{upload['upload_id']}/file", headers=auth).status_code
+            == 404
+        )
+
+
+def test_registry_kind_review_and_project_scope():
+    with TestClient(app) as client:
+        project, upload = upload_csv(client, "upd_10.csv")
+        parsed = client.post(
+            "/api/v1/procurement-documents/parse",
+            headers=headers(),
+            json={"upload_id": upload["upload_id"]},
+        ).json()
+        position_id = parsed["items"][0]["registry_position_id"]
+        url = f"/api/v1/project-material-positions/{position_id}"
+        changed = client.patch(
+            url, headers=headers(), json={"kind": "equipment", "expected_version": 1}
+        )
+        assert changed.status_code == 200, changed.text
+        assert changed.json()["row_version"] == 2
+        assert client.get(url, headers=headers()).json()["kind"] == "equipment"
+        assert (
+            client.patch(
+                url, headers=headers(), json={"kind": "material", "expected_version": 1}
+            ).status_code
+            == 409
+        )
+        another = client.post(
+            "/api/v1/projects", headers=headers(), json={"name": f"Other {uuid4()}"}
+        ).json()
+        assert (
+            client.get(
+                "/api/v1/project-material-positions",
+                headers=headers(),
+                params={"project_id": another["id"]},
+            ).json()
+            == []
+        )
+        with SessionLocal() as db:
+            assert db.get(ProjectMaterialPosition, position_id).project_id == project["id"]
+        with sqlite3.connect(TEST_DATA / "jaildocs.sqlite3") as connection:
+            with pytest.raises(sqlite3.IntegrityError, match="position project mismatch"):
+                connection.execute(
+                    "UPDATE project_material_positions SET project_id=? WHERE id=?",
+                    (another["id"], position_id),
+                )
+
+
+def test_0004_backfills_existing_rows_without_changing_review_links(tmp_path: Path):
+    with TestClient(app) as client:
+        project, upload = upload_csv(client, "upd_10.csv")
+        add_materials(client, project, 1)
+        parsed = client.post(
+            "/api/v1/procurement-documents/parse",
+            headers=headers(),
+            json={"upload_id": upload["upload_id"]},
+        ).json()
+        first = parsed["items"][0]
+        reviewed = client.post(
+            f"/api/v1/staging/{parsed['staging_id']}/commit",
+            headers=headers() | {"Idempotency-Key": f"backfill-{uuid4()}"},
+            json={
+                "expected_staging_version": parsed["staging_version"],
+                "accepted_observation_ids": list(first["provenance"].values()),
+                "decisions": {
+                    first["source_row_key"]: {
+                        "action": "confirm_existing",
+                        "material_id": first["candidates"][0]["material_id"],
+                    }
+                },
+            },
+        )
+        assert reviewed.status_code == 200, reviewed.text
+        # Existing rows from stage 2 are represented by a copy downgraded to 0003.
+        target = tmp_path / "existing.sqlite3"
+        with (
+            sqlite3.connect(TEST_DATA / "jaildocs.sqlite3") as source,
+            sqlite3.connect(target) as copy,
+        ):
+            source.backup(copy)
+    utility = Path(__file__).resolve().parents[2]
+    env = {**os.environ, "JAILDOCS_DATABASE_URL": f"sqlite:///{target}"}
+    for action, version in (("downgrade", "c3d4e5f6a7b8"), ("upgrade", "head")):
+        result = subprocess.run(
+            [sys.executable, "-m", "alembic", "-c", str(utility / "alembic.ini"), action, version],
+            cwd=utility,
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert result.returncode == 0, result.stderr
+    with sqlite3.connect(target) as connection:
+        connection.execute("PRAGMA foreign_keys=ON")
+        position = connection.execute(
+            "SELECT p.project_id, p.material_id, p.source_procurement_item_id "
+            "FROM project_material_positions p WHERE p.source_procurement_item_id=?",
+            (first["id"],),
+        ).fetchone()
+        assert position == (project["id"], first["candidates"][0]["material_id"], first["id"])
+        assert (
+            connection.execute(
+                "SELECT COUNT(*) FROM project_material_positions WHERE project_id=?",
+                (project["id"],),
+            ).fetchone()[0]
+            == 10
+        )
+        assert connection.execute("PRAGMA foreign_key_check").fetchall() == []
+
+
+def test_text_pdf_creates_positions_and_page_anchors_before_review():
+    with TestClient(app) as client:
+        project, upload = upload_csv(client, "upd_text_2.pdf")
+        response = client.post(
+            "/api/v1/procurement-documents/parse",
+            headers=headers(),
+            json={"upload_id": upload["upload_id"]},
+        )
+        assert response.status_code == 201, response.text
+        items = response.json()["items"]
+        source = client.get(
+            f"/api/v1/procurement-documents/{response.json()['id']}/file", headers=headers()
+        )
+        assert source.status_code == 200
+        assert source.content == (FIXTURES / "upd_text_2.pdf").read_bytes()
+        assert len(items) == 2
+        assert items[0]["raw_name"].startswith("Кабель")
+        assert items[1]["raw_name"].startswith("Скоба")
+        assert all(item["source_row_key"].startswith("pdf:p1:r") for item in items)
+        assert (
+            len(
+                client.get(
+                    "/api/v1/project-material-positions",
+                    headers=headers(),
+                    params={"project_id": project["id"]},
+                ).json()
+            )
+            == 2
+        )
+
+
+def test_image_only_pdf_reports_ocr_required_without_fabricated_positions():
+    writer = PdfWriter()
+    writer.add_blank_page(width=595, height=842)
+    output = BytesIO()
+    writer.write(output)
+    with TestClient(app) as client:
+        project, upload = upload_csv(client, "scan.pdf", output.getvalue())
+        original = client.get(f"/api/v1/uploads/{upload['upload_id']}/file", headers=headers())
+        assert original.status_code == 200 and original.content == output.getvalue()
+        response = client.post(
+            "/api/v1/procurement-documents/parse",
+            headers=headers(),
+            json={"upload_id": upload["upload_id"]},
+        )
+        assert response.status_code == 422
+        assert response.json()["error"]["code"] == "OCR_REQUIRED"
+        registry = client.get(
+            "/api/v1/project-material-positions",
+            headers=headers(),
+            params={"project_id": project["id"]},
+        )
+        assert registry.json() == []
+        rows = [{"page": 1, "name": "Ручная позиция кабеля", "quantity": "12", "unit": "м"}]
+        invalid = client.post(
+            "/api/v1/procurement-documents/manual-rows",
+            headers=headers(),
+            json={"upload_id": upload["upload_id"], "rows": [{**rows[0], "page": 2}]},
+        )
+        assert invalid.status_code == 422
+        added = client.post(
+            "/api/v1/procurement-documents/manual-rows",
+            headers=headers(),
+            json={"upload_id": upload["upload_id"], "rows": rows},
+        )
+        assert added.status_code == 201, added.text
+        position_id = added.json()["items"][0]["registry_position_id"]
+        assert (
+            client.get(
+                "/api/v1/project-material-positions",
+                headers=headers(),
+                params={"project_id": project["id"]},
+            ).json()[0]["id"]
+            == position_id
+        )
+        replay = client.post(
+            "/api/v1/procurement-documents/manual-rows",
+            headers=headers(),
+            json={"upload_id": upload["upload_id"], "rows": rows},
+        )
+        assert replay.json()["items"][0]["registry_position_id"] == position_id
+        with SessionLocal() as db:
+            observation = db.scalar(
+                select(FieldObservation).where(
+                    FieldObservation.record_key == "pdf:p1:manual:r1",
+                    FieldObservation.field_path == "procurement_items.raw_name",
+                )
+            )
+            assert observation is not None
+            assert observation.method == "manual" and observation.actor_id is not None

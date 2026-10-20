@@ -18,6 +18,7 @@ from app.models import (
     MaterialMatchCandidate,
     ProcurementDocument,
     ProcurementItem,
+    ProjectMaterialPosition,
     ReviewEvent,
     Staging,
     Unit,
@@ -25,7 +26,12 @@ from app.models import (
     now_utc,
 )
 from app.security import require_project_access
-from app.services.procurement import parse_procurement_table, suggest_material_matches
+from app.services.procurement import (
+    manual_pdf_rows,
+    parse_procurement_table,
+    suggest_material_matches,
+)
+from pypdf.errors import PdfReadError
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -62,6 +68,7 @@ def parse_document(
     upload_id: str,
     doc_kind: str,
     content_root: Path,
+    manual_rows: list[dict[str, str | int | None]] | None = None,
 ) -> ProcurementDocument:
     event = db.get(UploadEvent, upload_id)
     if event is None:
@@ -86,6 +93,28 @@ def parse_document(
                 "This source component was already classified as another procurement type",
                 "IDEMPOTENCY_CONFLICT",
             )
+        if manual_rows is not None:
+            previous = db.scalars(
+                select(ProcurementItem).where(
+                    ProcurementItem.procurement_document_id == existing.id
+                )
+            ).all()
+            by_source = {item.source_row_key: item for item in previous}
+            if len(previous) != len(manual_rows) or any(
+                (item := by_source.get(f"pdf:p{row['page']}:manual:r{index}")) is None
+                or item.raw_name != str(row["name"]).strip()
+                or item.line_no != (str(row["line_no"]).strip() if row.get("line_no") else None)
+                or item.raw_article != (str(row["article"]).strip() if row.get("article") else None)
+                or item.raw_manufacturer
+                != (str(row["manufacturer"]).strip() if row.get("manufacturer") else None)
+                or item.raw_quantity
+                != (str(row["quantity"]).strip() if row.get("quantity") else None)
+                or item.raw_unit != (str(row["unit"]).strip() if row.get("unit") else None)
+                for index, row in enumerate(manual_rows, start=1)
+            ):
+                raise conflict(
+                    "Manual rows differ from the already imported source", "IDEMPOTENCY_CONFLICT"
+                )
         return existing
     blob = db.get(Blob, event.blob_id)
     if blob is None:
@@ -95,10 +124,23 @@ def parse_document(
         content = source_path.read_bytes()
         if hashlib.sha256(content).hexdigest() != blob.sha256:
             raise AppError(500, "BROKEN_BLOB", "Stored source failed hash verification")
-        rows = parse_procurement_table(event.display_name, content)
+        if manual_rows is None:
+            rows = parse_procurement_table(event.display_name, content)
+        else:
+            if not event.display_name.casefold().endswith(".pdf"):
+                raise validation("Manual page rows require a PDF source")
+            rows = manual_pdf_rows(content, manual_rows)
     except AppError:
         raise
-    except (OSError, ValueError, KeyError, IndexError) as exc:
+    except ValueError as exc:
+        if "no selectable text" in str(exc):
+            raise AppError(
+                422, "OCR_REQUIRED", "Scanned UPD requires OCR or manual review"
+            ) from exc
+        raise AppError(
+            422, "PROCUREMENT_PARSE_FAILED", "Procurement table could not be parsed"
+        ) from exc
+    except (OSError, KeyError, IndexError, PdfReadError) as exc:
         raise AppError(
             422, "PROCUREMENT_PARSE_FAILED", "Procurement table could not be parsed"
         ) from exc
@@ -118,11 +160,12 @@ def parse_document(
     )
     if job is None:
         raise not_found("Import job")
+    method = "manual" if manual_rows is not None else "deterministic_parser"
     run = ExtractionRun(
         job_id=job.id,
         component_id=component.id,
-        method="deterministic_parser",
-        parser_or_model="procurement_table",
+        method=method,
+        parser_or_model="owner_page_rows" if manual_rows is not None else "procurement_table",
         parser_version="1",
         state="completed",
         finished_at=now_utc(),
@@ -228,8 +271,9 @@ def parse_document(
                 field_path=f"procurement_items.{field}",
                 raw_value=value or "",
                 value_json=json.dumps(value, ensure_ascii=False),
-                method="deterministic_parser",
-                confidence=1.0,
+                method=method,
+                actor_id=actor.id if manual_rows is not None else None,
+                confidence=None if manual_rows is not None else 1.0,
                 anchor_json=json.dumps(anchors[field], ensure_ascii=False)
                 if anchors[field] is not None
                 else None,
@@ -240,6 +284,16 @@ def parse_document(
             db.flush()
             observations[field] = observation.id
         item.provenance_map = json.dumps(observations, ensure_ascii=False)
+        position = ProjectMaterialPosition(
+            project_id=event.project_id,
+            source_procurement_item_id=item.id,
+            display_name=source.raw_name or "Позиция без названия",
+            kind="unknown",
+            review_status="needs_review",
+            provenance_map=item.provenance_map,
+        )
+        db.add(position)
+        db.flush()
         candidates = suggest_material_matches(
             source.raw_name, source.raw_article, source.raw_manufacturer, materials
         )
@@ -261,6 +315,7 @@ def parse_document(
         table_summary.append(
             {
                 "item_id": item.id,
+                "registry_position_id": position.id,
                 "source_row_key": source.source_row_key,
                 "observation_ids": observations,
                 "proposal_available": not candidates
@@ -308,6 +363,12 @@ def read_document(db: Session, actor: Actor, document_id: str) -> dict[str, obje
         select(Material).where(Material.id.in_({row.material_id for row in candidate_rows}))
     ).all()
     material_by_id = {material.id: material for material in candidate_materials}
+    positions = db.scalars(
+        select(ProjectMaterialPosition).where(
+            ProjectMaterialPosition.source_procurement_item_id.in_([item.id for item in items])
+        )
+    ).all()
+    position_by_item = {position.source_procurement_item_id: position for position in positions}
     result_items: list[dict[str, object]] = []
     for item in items:
         candidates = sorted(
@@ -316,6 +377,8 @@ def read_document(db: Session, actor: Actor, document_id: str) -> dict[str, obje
         result_items.append(
             {
                 "id": item.id,
+                "registry_position_id": position_by_item[item.id].id,
+                "registry_kind": position_by_item[item.id].kind,
                 "source_row_key": item.source_row_key,
                 "line_no": item.line_no,
                 "raw_name": item.raw_name,
@@ -400,6 +463,12 @@ def commit_document_review(
         select(ProcurementItem).where(ProcurementItem.procurement_document_id == document.id)
     ).all()
     by_key = {item.source_row_key: item for item in items}
+    positions = db.scalars(
+        select(ProjectMaterialPosition).where(
+            ProjectMaterialPosition.source_procurement_item_id.in_([item.id for item in items])
+        )
+    ).all()
+    by_item = {position.source_procurement_item_id: position for position in positions}
     event = ReviewEvent(
         project_id=document.project_id,
         staging_id=staging.id,
@@ -494,6 +563,11 @@ def commit_document_review(
             },
             ensure_ascii=False,
         )
+        position = by_item[item.id]
+        position.material_id = item.material_id
+        position.review_status = "reviewed" if item.review_status == "reviewed" else "needs_review"
+        position.provenance_map = item.provenance_map
+        position.row_version += 1
         if created_material is not None:
             created_material.provenance_map = json.dumps(
                 {"raw_name": json.loads(item.provenance_map).get("raw_name")},
@@ -505,3 +579,86 @@ def commit_document_review(
     document.extraction_status = "reviewed"
     db.flush()
     return document
+
+
+def read_project_positions(db: Session, actor: Actor, project_id: str) -> list[dict[str, object]]:
+    require_project_access(db, actor, project_id)
+    rows = db.execute(
+        select(ProjectMaterialPosition, ProcurementItem, ProcurementDocument)
+        .join(
+            ProcurementItem,
+            ProjectMaterialPosition.source_procurement_item_id == ProcurementItem.id,
+        )
+        .join(
+            ProcurementDocument, ProcurementItem.procurement_document_id == ProcurementDocument.id
+        )
+        .where(ProjectMaterialPosition.project_id == project_id)
+        .order_by(ProcurementDocument.created_at, ProcurementItem.source_row_key)
+    ).all()
+    return [
+        {
+            "id": position.id,
+            "project_id": position.project_id,
+            "kind": position.kind,
+            "display_name": position.display_name,
+            "review_status": position.review_status,
+            "row_version": position.row_version,
+            "material_id": position.material_id,
+            "source": {
+                "procurement_item_id": item.id,
+                "procurement_document_id": document.id,
+                "source_row_key": item.source_row_key,
+                "doc_kind": document.doc_kind,
+                "raw_name": item.raw_name,
+                "raw_article": item.raw_article,
+                "raw_quantity": item.raw_quantity,
+                "raw_unit": item.raw_unit,
+                "errors": json.loads(item.errors_json),
+            },
+            "document_status": "rules_not_configured",
+            "document_status_label": "Правила комплектности ещё не заданы",
+        }
+        for position, item, document in rows
+    ]
+
+
+def set_position_kind(
+    db: Session, actor: Actor, position_id: str, kind: str, expected_version: int
+) -> dict[str, object]:
+    position = db.get(ProjectMaterialPosition, position_id)
+    if position is None:
+        raise not_found("Project material position")
+    require_project_access(db, actor, position.project_id)
+    if actor.principal != "owner_ui":
+        raise validation("Only the project owner can classify a registry position")
+    if position.row_version != expected_version:
+        raise conflict("Position version has changed", "VERSION_CONFLICT")
+    if position.kind != kind:
+        staging = db.scalar(
+            select(Staging)
+            .join(ProcurementDocument, Staging.component_id == ProcurementDocument.component_id)
+            .join(
+                ProcurementItem, ProcurementItem.procurement_document_id == ProcurementDocument.id
+            )
+            .where(ProcurementItem.id == position.source_procurement_item_id)
+        )
+        if staging is None:
+            raise not_found("Procurement staging")
+        position.kind = kind
+        position.row_version += 1
+        db.add(
+            ReviewEvent(
+                project_id=position.project_id,
+                staging_id=staging.id,
+                actor_id=actor.id,
+                principal=actor.principal,
+                action="position_kind_review",
+                subject_type="project_material_position",
+                subject_id=position.id,
+                accepted_observation_ids_json="[]",
+                expected_version=expected_version,
+                reason=f"kind={kind}",
+            )
+        )
+        db.commit()
+    return {"id": position.id, "kind": position.kind, "row_version": position.row_version}
