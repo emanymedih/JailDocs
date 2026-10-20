@@ -53,7 +53,8 @@ CHECK/индексы, триггеры project membership и неизменяе�
   pytest, TypeScript typecheck, production build.
 - Отдельно `uv run pytest -q backend/tests/test_completeness.py`: 10 passed.
 - Полный набор: **78 passed**, Ruff и mypy strict без ошибок, snapshots совпадают,
-  TypeScript и production build успешны. GitHub Actions проверяется после push.
+  TypeScript и production build успешны. GitHub Actions run `39419485126`
+  коммита `3539efb` прошёл на Ubuntu и Windows.
 
 ## tests_failed / skipped / known_limits
 
